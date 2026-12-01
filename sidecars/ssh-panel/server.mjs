@@ -1350,16 +1350,23 @@ async function getSftpContext(serverName, rawBody = {}) {
         reject(new Error("打开 SFTP 子系统超时 (15s)"));
       }
     }, 15000);
-    session.client.sftp((err, handle) => {
+    const finish = (err, handle) => {
       if (settled) {
-        try { handle?.end(); } catch {}
+        try { handle?.end(); } catch (_) {}
         return;
       }
       settled = true;
       clearTimeout(timer);
-      if (err) reject(err);
-      else resolve(handle);
-    });
+      if (err) {
+        try { handle?.end(); } catch (_) {}
+        reject(err);
+      } else resolve(handle);
+    };
+    try {
+      session.client.sftp(finish);
+    } catch (err) {
+      finish(err);
+    }
   });
   return { srv, session, sftp };
 }
@@ -1483,41 +1490,44 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
 
   try {
     const { session, sftp } = await getSftpContext(serverName, b);
-    const resolvedInput = await resolveRemotePath(sftp, session, targetPath);
-    const absPath = await sftpRealpath(sftp, resolvedInput);
-    const list = await new Promise((resolve, reject) => {
-      sftp.readdir(absPath, (err, entries) => {
-        try { sftp.end(); } catch {}
-        if (err) reject(err);
-        else resolve(entries || []);
+    try {
+      const resolvedInput = await resolveRemotePath(sftp, session, targetPath);
+      const absPath = await sftpRealpath(sftp, resolvedInput);
+      const list = await new Promise((resolve, reject) => {
+        sftp.readdir(absPath, (err, entries) => {
+          if (err) reject(err);
+          else resolve(entries || []);
+        });
       });
-    });
 
-    const items = [];
-    for (const item of list) {
-      const name = item.filename;
-      if (!name || name === "." || name === "..") continue;
-      const attrs = item.attrs || {};
-      const mode = attrs.mode || 0;
-      const isDir = typeof attrs.isDirectory === "function"
-        ? attrs.isDirectory()
-        : ((mode & 0o170000) === 0o040000);
-      const isSym = typeof attrs.isSymbolicLink === "function"
-        ? attrs.isSymbolicLink()
-        : ((mode & 0o170000) === 0o120000);
-      const longnamePerms = item.longname ? item.longname.split(/\s+/)[0] : "";
-      const permissions = (longnamePerms && longnamePerms.length >= 10)
-        ? longnamePerms.slice(0, 10)
-        : modeToPerms(mode, isDir, isSym);
-      items.push({
-        name,
-        type: isDir ? "dir" : "file",
-        size: Number(attrs.size || 0),
-        mtime: formatMtime(attrs.mtime),
-        permissions,
-      });
+      const items = [];
+      for (const item of list) {
+        const name = item.filename;
+        if (!name || name === "." || name === "..") continue;
+        const attrs = item.attrs || {};
+        const mode = attrs.mode || 0;
+        const isDir = typeof attrs.isDirectory === "function"
+          ? attrs.isDirectory()
+          : ((mode & 0o170000) === 0o040000);
+        const isSym = typeof attrs.isSymbolicLink === "function"
+          ? attrs.isSymbolicLink()
+          : ((mode & 0o170000) === 0o120000);
+        const longnamePerms = item.longname ? item.longname.split(/\s+/)[0] : "";
+        const permissions = (longnamePerms && longnamePerms.length >= 10)
+          ? longnamePerms.slice(0, 10)
+          : modeToPerms(mode, isDir, isSym);
+        items.push({
+          name,
+          type: isDir ? "dir" : "file",
+          size: Number(attrs.size || 0),
+          mtime: formatMtime(attrs.mtime),
+          permissions,
+        });
+      }
+      return { ok: true, path: absPath, items: sortFileItems(items) };
+    } finally {
+      try { sftp.end(); } catch (_) {}
     }
-    return { ok: true, path: absPath, items: sortFileItems(items) };
   } catch (sftpErr) {
     // Security/validation failures and explicit session requests must not downgrade.
     if (sftpErr?.noFallback || (sftpErr?.statusCode >= 400 && sftpErr.statusCode < 500) || b.session || b.sessionId) {
@@ -2232,15 +2242,17 @@ async function handleHttpRequest(req, res) {
       const rawB64 = contentBase64.includes(",") ? contentBase64.split(",").pop() : contentBase64;
       const buf = Buffer.from(rawB64, "base64");
 
+      let sftp;
       try {
-        const { srv, session, sftp } = await getSftpContext(srvName, b);
+        const context = await getSftpContext(srvName, b);
+        sftp = context.sftp;
+        const { srv, session } = context;
         const targetDir = await resolveRemotePath(sftp, session, remoteDir);
         const absDir = await sftpRealpath(sftp, targetDir);
         const fullRemotePath = path.posix.join(absDir, filename);
 
         await new Promise((resolve, reject) => {
           sftp.writeFile(fullRemotePath, buf, (err) => {
-            try { sftp.end(); } catch {}
             if (err) reject(err);
             else resolve();
           });
@@ -2265,6 +2277,8 @@ async function handleHttpRequest(req, res) {
         return json(res, { ok: true, remotePath: fullRemotePath, size: buf.length });
       } catch (err) {
         return json(res, { ok: false, error: err.message || String(err) }, 500);
+      } finally {
+        try { sftp?.end(); } catch (_) {}
       }
     }
 
@@ -2276,15 +2290,17 @@ async function handleHttpRequest(req, res) {
       if (!srvName || !name) {
         return json(res, { ok: false, error: "缺少 server 或目录名称 name" }, 400);
       }
+      let sftp;
       try {
-        const { session, sftp } = await getSftpContext(srvName, b);
+        const context = await getSftpContext(srvName, b);
+        sftp = context.sftp;
+        const { session } = context;
         const resolvedParent = await resolveRemotePath(sftp, session, parentPath);
         const absParent = await sftpRealpath(sftp, resolvedParent);
         const targetDir = name.startsWith("/") ? name : path.posix.join(absParent, name);
 
         await new Promise((resolve, reject) => {
           sftp.mkdir(targetDir, (err) => {
-            try { sftp.end(); } catch {}
             if (err) reject(err);
             else resolve();
           });
@@ -2293,6 +2309,8 @@ async function handleHttpRequest(req, res) {
         return json(res, { ok: true, path: targetDir });
       } catch (err) {
         return json(res, { ok: false, error: err.message || String(err) }, 500);
+      } finally {
+        try { sftp?.end(); } catch (_) {}
       }
     }
 
