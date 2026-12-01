@@ -50,6 +50,7 @@ const SERVERS_FILE = path.join(DATA_DIR, "servers.json");
 const CREDS_FILE = path.join(DATA_DIR, "credentials.json");
 const AUDIT_LOG = path.join(DATA_DIR, "audit.log");
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
+const KNOWN_HOSTS_FILE = path.join(DATA_DIR, "known_hosts.json");
 const PORT_FILE = path.join(__dirname, "port.json");
 
 mkdirSync(DATA_DIR, { recursive: true });
@@ -268,9 +269,58 @@ function connectionCredential(server, body = {}) {
 }
 
 /* ---------------- 一次性 SSH 执行（回退/测试用） ---------------- */
+let knownHostsCache = null;
+function createHostVerifier(host, port = 22) {
+  const hostId = `${host}:${port || 22}`;
+  return (key) => {
+    try {
+      const buf = Buffer.isBuffer(key) ? key : Buffer.from(String(key));
+      const fp = createHash("sha256").update(buf).digest("base64");
+      const rawB64 = buf.toString("base64");
+      if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+      if (knownHostsCache[hostId]) {
+        const ok = knownHostsCache[hostId] === fp;
+        if (!ok) console.warn(`[agy-ssh] 主机密钥指纹不匹配 (${hostId})，已拒绝连接！`);
+        return ok;
+      }
+      const sysKh = path.join(homedir(), ".ssh", "known_hosts");
+      if (existsSync(sysKh)) {
+        const bracketed = `[${host}]:${port || 22}`;
+        let matchedAny = false;
+        for (const line of readFileSync(sysKh, "utf8").split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith("#") || t.startsWith("|")) continue;
+          const parts = t.split(/\s+/);
+          if (parts.length < 3) continue;
+          const hosts = parts[0].split(",");
+          if (hosts.includes(host) || hosts.includes(bracketed)) {
+            matchedAny = true;
+            if (parts[2] === rawB64) {
+              knownHostsCache[hostId] = fp;
+              writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+              return true;
+            }
+          }
+        }
+        if (matchedAny) {
+          console.warn(`[agy-ssh] 主机密钥与 ~/.ssh/known_hosts 不匹配 (${hostId})，已拒绝连接！`);
+          return false;
+        }
+      }
+      // 首次连接（TOFU）：记录指纹供后续校验
+      knownHostsCache[hostId] = fp;
+      writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+      return true;
+    } catch (e) {
+      console.error("[agy-ssh] hostVerifier 异常:", e.message);
+      return false;
+    }
+  };
+}
+
 function execSSHWithSsh2(connectOpts, command, timeoutMs) {
   return new Promise((resolve) => {
-    if (!ssh2) return resolve({ ok: false, err: "ssh2 库未加载" });
+    if (!ssh2) return resolve({ ok: false, code: -1, err: "ssh2 库未加载" });
     const { Client } = ssh2;
     const conn = new Client();
     let done = false;
@@ -281,11 +331,11 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
       try { conn.end(); } catch (e) {}
       resolve(r);
     };
-    const timer = setTimeout(() => finish({ ok: false, err: "连接/执行超时" }), timeoutMs);
+    const timer = setTimeout(() => finish({ ok: false, code: -1, err: "连接/执行超时" }), timeoutMs);
 
     conn.on("ready", () => {
       conn.exec(command, (err, stream) => {
-        if (err) return finish({ ok: false, err: err.message });
+        if (err) return finish({ ok: false, code: -1, err: err.message });
         let out = "", stderr = "";
         stream.on("data", (d) => { out = appendBounded(out, d.toString()); });
         stream.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
@@ -295,7 +345,11 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
     conn.on("error", (e) => finish({ ok: false, code: -1, err: e.message }));
 
     try {
-      conn.connect({ ...connectOpts, readyTimeout: Math.min(timeoutMs, 15000) });
+      conn.connect({
+        ...connectOpts,
+        hostVerifier: createHostVerifier(connectOpts.host, connectOpts.port),
+        readyTimeout: Math.min(timeoutMs, 15000),
+      });
     } catch (e) {
       finish({ ok: false, code: -1, err: e.message });
     }
@@ -543,6 +597,7 @@ class PersistentSession {
         host,
         port,
         username,
+        hostVerifier: createHostVerifier(host, port),
         readyTimeout: 15000,
         keepaliveInterval: 15000, // 每 15 秒心跳保活，防止路由器或服务器断链
         keepaliveCountMax: 10,
@@ -785,6 +840,7 @@ class SessionManager {
     this.sessions = new Map();
     this.aliases = new Map(); // lowercase alias -> session id
     this.serverDefaults = new Map();
+    this.pendingDefaults = new Map(); // serverName -> Promise<PersistentSession>
   }
 
   get(idOrAlias) {
@@ -885,6 +941,9 @@ class SessionManager {
       const sid = options.sessionId || options.session;
       const s = this.get(sid);
       if (!s) throw new Error(`会话未找到: ${sid}`);
+      if (s.server !== serverName) {
+        throw new Error(`会话 ${sid} 属于服务器 ${s.server}，与目标服务器 ${serverName} 不匹配`);
+      }
       return s;
     }
 
@@ -896,9 +955,21 @@ class SessionManager {
       }
     }
 
-    const s = await this.createSession(serverName, options);
-    this.serverDefaults.set(serverName, s.id);
-    return s;
+    if (this.pendingDefaults.has(serverName)) {
+      return await this.pendingDefaults.get(serverName);
+    }
+
+    const pending = (async () => {
+      const s = await this.createSession(serverName, options);
+      this.serverDefaults.set(serverName, s.id);
+      return s;
+    })();
+    this.pendingDefaults.set(serverName, pending);
+    try {
+      return await pending;
+    } finally {
+      this.pendingDefaults.delete(serverName);
+    }
   }
 
   async createSession(serverName, options = {}) {
@@ -910,12 +981,19 @@ class SessionManager {
 
     const alias = this.allocateAlias(serverName, options.alias);
     const id = options.id || ("sess_" + randomUUID().replace(/-/g, "").slice(0, 12));
+    const aliasKey = alias.toLowerCase();
+    // 提前预留别名，防止并发创建时分配到同名别名
+    this.aliases.set(aliasKey, id);
     const session = new PersistentSession(id, srv, cred, options.name || alias);
     session.alias = alias;
-    await session.connect();
-    this.sessions.set(id, session);
-    this.aliases.set(alias.toLowerCase(), id);
-    return session;
+    try {
+      await session.connect();
+      this.sessions.set(id, session);
+      return session;
+    } catch (err) {
+      if (this.aliases.get(aliasKey) === id) this.aliases.delete(aliasKey);
+      throw err;
+    }
   }
 }
 
@@ -1207,7 +1285,8 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
   }
 }
 
-function cleanServer(s) {
+function cleanServer(s, prev = null) {
+  const proxyJump = s.proxyJump !== undefined ? String(s.proxyJump || "").trim() : String(prev?.proxyJump || "").trim();
   return {
     name: String(s.name || ""),
     hostname: String(s.hostname || s.name || ""),
@@ -1215,6 +1294,7 @@ function cleanServer(s) {
     port: Number(s.port) || 22,
     identityFile: String(s.identityFile || ""),
     group: String(s.group || "默认"),
+    ...(proxyJump ? { proxyJump } : {}),
     ...(s.credentialId ? { credentialId: String(s.credentialId) } : {}),
   };
 }
@@ -1297,14 +1377,29 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/servers" && method === "PUT") {
       const b = await readBody(req);
       const old = String(b.oldName || b.name || "");
-      const s = cleanServer(b);
-      if (!old || !s.name) return json(res, { ok: false, error: "缺少名称" }, 400);
       const list = ensureServers();
       const i = list.findIndex((x) => x.name === old);
       if (i < 0) return json(res, { ok: false, error: "未找到" }, 404);
+      const prev = list[i];
+      const s = cleanServer(b, prev);
+      if (!old || !s.name) return json(res, { ok: false, error: "缺少名称" }, 400);
+      if (s.name !== old && list.some((x, idx) => idx !== i && x.name === s.name)) {
+        return json(res, { ok: false, error: "名称已存在" }, 400);
+      }
+      const connChanged =
+        prev.hostname !== s.hostname ||
+        Number(prev.port || 22) !== Number(s.port || 22) ||
+        (prev.user || "") !== (s.user || "") ||
+        (prev.identityFile || "") !== (s.identityFile || "") ||
+        (prev.credentialId || "") !== (s.credentialId || "") ||
+        (prev.proxyJump || "") !== (s.proxyJump || "");
       list[i] = s; saveServers(list);
-      sessionManager.renameServer(old, s);
-      audit({ action: "server-edit", from: old, to: s.name });
+      if (connChanged) {
+        await sessionManager.closeByServer(old);
+      } else {
+        sessionManager.renameServer(old, s);
+      }
+      audit({ action: "server-edit", from: old, to: s.name, connChanged });
       return json(res, { ok: true, servers: list });
     }
 
@@ -1995,18 +2090,14 @@ const server = http.createServer(async (req, res) => {
       if (!srvName || !localPath || !remotePath) {
         return json(res, { ok: false, error: "缺少 server、localPath 或 remotePath" }, 400);
       }
-      const s = await sessionManager.getOrCreateSession(srvName, b);
-      if (!s.client) return json(res, { ok: false, error: "SSH 客户端未就绪" }, 500);
+      const { sftp } = await getSftpContext(srvName, b);
 
       return new Promise((resolve) => {
-        s.client.sftp((err, sftp) => {
-          if (err) return resolve(json(res, { ok: false, error: err.message }, 500));
-          sftp.fastPut(localPath, remotePath, (putErr) => {
-            try { sftp.end(); } catch (_) {}
-            if (putErr) return resolve(json(res, { ok: false, error: putErr.message }, 500));
-            audit({ action: "sftp-upload", server: srvName, localPath, remotePath, ok: true });
-            resolve(json(res, { ok: true, localPath, remotePath }));
-          });
+        sftp.fastPut(localPath, remotePath, (putErr) => {
+          try { sftp.end(); } catch (_) {}
+          if (putErr) return resolve(json(res, { ok: false, error: putErr.message }, 500));
+          audit({ action: "sftp-upload", server: srvName, localPath, remotePath, ok: true });
+          resolve(json(res, { ok: true, localPath, remotePath }));
         });
       });
     }
@@ -2017,18 +2108,14 @@ const server = http.createServer(async (req, res) => {
       if (!srvName || !remotePath || !localPath) {
         return json(res, { ok: false, error: "缺少 server、remotePath 或 localPath" }, 400);
       }
-      const s = await sessionManager.getOrCreateSession(srvName, b);
-      if (!s.client) return json(res, { ok: false, error: "SSH 客户端未就绪" }, 500);
+      const { sftp } = await getSftpContext(srvName, b);
 
       return new Promise((resolve) => {
-        s.client.sftp((err, sftp) => {
-          if (err) return resolve(json(res, { ok: false, error: err.message }, 500));
-          sftp.fastGet(remotePath, localPath, (getErr) => {
-            try { sftp.end(); } catch (_) {}
-            if (getErr) return resolve(json(res, { ok: false, error: getErr.message }, 500));
-            audit({ action: "sftp-download", server: srvName, remotePath, localPath, ok: true });
-            resolve(json(res, { ok: true, remotePath, localPath }));
-          });
+        sftp.fastGet(remotePath, localPath, (getErr) => {
+          try { sftp.end(); } catch (_) {}
+          if (getErr) return resolve(json(res, { ok: false, error: getErr.message }, 500));
+          audit({ action: "sftp-download", server: srvName, remotePath, localPath, ok: true });
+          resolve(json(res, { ok: true, remotePath, localPath }));
         });
       });
     }
