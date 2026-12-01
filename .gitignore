@@ -2,6 +2,8 @@
 sidecars/ssh-panel/port.json
 *.log
 node_modules/
+# Optional local browser benchmark runtime and libraries
+.cache/perf/
 
 # 本地凭据与环境
 .env

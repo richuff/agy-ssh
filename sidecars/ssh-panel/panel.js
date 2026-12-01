@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v11";
+  const PANEL_VERSION = "20261201-v12";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -999,6 +999,33 @@
     }
   }
 
+  const pendingUiFrames = new Set();
+  function createFrameBatcher(render) {
+    let frame = null, latest;
+    const flush = () => {
+      if (frame === null) return;
+      cancelAnimationFrame(frame);
+      pendingUiFrames.delete(frame);
+      frame = null;
+      const value = latest;
+      latest = undefined;
+      render(value);
+    };
+    return {
+      schedule(value) {
+        latest = value;
+        if (frame !== null) return;
+        frame = requestAnimationFrame(flush);
+        pendingUiFrames.add(frame);
+      },
+      flush,
+    };
+  }
+  function cancelPendingUiFrames() {
+    for (const frame of pendingUiFrames) cancelAnimationFrame(frame);
+    pendingUiFrames.clear();
+  }
+
   /* ---- Sidebar Collapse & Drag Resize ---- */
   function setSidebarCollapsed(collapsed) {
     sidebarCollapsed = Boolean(collapsed);
@@ -1026,12 +1053,15 @@
     const startX = e.clientX;
     const startW = sidebarWidth;
 
-    const onMove = (ev) => {
-      const next = Math.max(140, Math.min(340, Math.round(startW + (ev.clientX - startX))));
+    const resize = createFrameBatcher((x) => {
+      const next = Math.max(140, Math.min(340, Math.round(startW + (x - startX))));
+      if (next === sidebarWidth) return;
       sidebarWidth = next;
       root.style.setProperty("--sidebar-w", next + "px");
-    };
+    });
+    const onMove = (ev) => resize.schedule(ev.clientX);
     const onUp = () => {
+      resize.flush();
       sidebarResizer.removeAttribute("data-dragging");
       delete panel.dataset.resizing;
       try { localStorage.setItem("as_sidebar_width", String(sidebarWidth)); } catch {}
@@ -1083,18 +1113,22 @@
     const startW = filesWidth;
     const startH = filesHeight;
 
-    const onMove = (ev) => {
+    const resize = createFrameBatcher(({ x, y }) => {
       if (filesDock === "side") {
-        const nextW = Math.max(220, Math.min(560, Math.round(startW - (ev.clientX - startX))));
+        const nextW = Math.max(220, Math.min(560, Math.round(startW - (x - startX))));
+        if (nextW === filesWidth) return;
         filesWidth = nextW;
         root.style.setProperty("--files-w", nextW + "px");
       } else {
-        const nextH = Math.max(150, Math.min(460, Math.round(startH - (ev.clientY - startY))));
+        const nextH = Math.max(150, Math.min(460, Math.round(startH - (y - startY))));
+        if (nextH === filesHeight) return;
         filesHeight = nextH;
         root.style.setProperty("--files-h", nextH + "px");
       }
-    };
+    });
+    const onMove = (ev) => resize.schedule({ x: ev.clientX, y: ev.clientY });
     const onUp = () => {
+      resize.flush();
       filesResizer.removeAttribute("data-dragging");
       delete panel.dataset.resizing;
       try {
@@ -1274,7 +1308,19 @@
   }
 
   let fileRequestGeneration = 0;
-  async function loadRemoteFiles(targetPath) {
+  let pendingFileLoad = null;
+  function loadRemoteFiles(targetPath) {
+    const requested = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")) || "~";
+    const key = JSON.stringify([current?.name, serviceAvailable, requested]);
+    if (pendingFileLoad?.key === key) return pendingFileLoad.promise;
+    const request = { key, promise: null };
+    pendingFileLoad = request;
+    request.promise = performRemoteFilesLoad(requested).finally(() => {
+      if (pendingFileLoad === request) pendingFileLoad = null;
+    });
+    return request.promise;
+  }
+  async function performRemoteFilesLoad(targetPath) {
     const generation = ++fileRequestGeneration;
     if (!current || !serviceAvailable) {
       filesLoading = false;
@@ -1668,6 +1714,7 @@
     return welcome;
   }
 
+  let lastPromptRender = null;
   function updateInputPrompt(user, host, cwd) {
     const prevCwd = currentServerCwd;
     if (user) currentServerUser = user;
@@ -1676,20 +1723,24 @@
     const char = currentServerUser === "root" ? "#" : "$";
 
     const promptEl = $("[data-prompt]");
-    if (promptEl) {
+    if (promptEl && (!lastPromptRender || lastPromptRender.element !== promptEl ||
+        lastPromptRender.user !== currentServerUser || lastPromptRender.host !== currentServerHost ||
+        lastPromptRender.cwd !== currentServerCwd)) {
+      lastPromptRender = { element: promptEl, user: currentServerUser, host: currentServerHost, cwd: currentServerCwd };
       promptEl.innerHTML = `<span class="as-p-user">${esc(currentServerUser)}@${esc(currentServerHost)}</span><span class="as-p-sep">:</span><span class="as-p-path">${esc(currentServerCwd)}</span><span class="as-p-char">${char}</span>`;
       promptEl.title = `${currentServerUser}@${currentServerHost}:${currentServerCwd}`;
     }
     const badge = $("[data-cwd-badge]");
     if (badge) {
-      badge.textContent = currentServerCwd;
-      badge.hidden = !current;
+      if (badge.textContent !== currentServerCwd) badge.textContent = currentServerCwd;
+      if (badge.hidden !== !current) badge.hidden = !current;
     }
     const consoleTitle = $("[data-console-title]");
     if (consoleTitle) {
-      consoleTitle.textContent = current ? `${current.name} 终端` : "SSH 终端";
+      const title = current ? `${current.name} 终端` : "SSH 终端";
+      if (consoleTitle.textContent !== title) consoleTitle.textContent = title;
     }
-    if (filesOpen && current && (lastFileServer !== current.name || (cwd && cwd !== prevCwd && currentFileDir === prevCwd))) {
+    if (filesOpen && panel.open && current && (lastFileServer !== current.name || (cwd && cwd !== prevCwd && currentFileDir === prevCwd))) {
       currentFileDir = currentServerCwd || "~";
       filePathInput.value = currentFileDir;
       void loadRemoteFiles(currentFileDir);
@@ -1699,7 +1750,7 @@
   let logRequestGeneration = 0;
   let logRequestInFlight = null;
   async function syncTerminalLogs(forceFull = false) {
-    if (!current || !panel.open) return;
+    if (!current || !panel.open || document.hidden) return;
     const name = current.name;
     if (!forceFull && logRequestInFlight?.name === name) return;
     const generation = ++logRequestGeneration;
@@ -1717,7 +1768,7 @@
         ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}`;
       const res = await api(url);
-      if (!res.ok || current?.name !== name || generation !== logRequestGeneration) return;
+      if (!res.ok || current?.name !== name || generation !== logRequestGeneration || document.hidden) return;
 
       if (res.reset) {
         renderedLogIds.clear();
@@ -1726,28 +1777,23 @@
       updateInputPrompt(res.user, res.host, res.cwd);
 
       const logs = res.logs || [];
-      const isScrolledToBottom = out.scrollHeight - out.scrollTop <= out.clientHeight + 60;
-
-      if (logs.length === 0 && out.childElementCount === 0) {
-        out.appendChild(renderWelcomeBanner(res.user, res.host));
-      } else {
+      const nodes = [];
+      for (const logItem of logs) {
+        if (!renderedLogIds.has(logItem.id)) {
+          nodes.push(renderLogEntry(logItem));
+          renderedLogIds.add(logItem.id);
+        }
+      }
+      if (nodes.length > 0) {
+        // Measure before committing the detached batch; empty polls need no layout.
+        const isScrolledToBottom = out.scrollHeight - out.scrollTop <= out.clientHeight + 60;
         const welcome = out.querySelector(".as-term-welcome");
-        if (welcome && logs.length > 0) welcome.remove();
-
-        let added = false;
-        for (const logItem of logs) {
-          if (!renderedLogIds.has(logItem.id)) {
-            renderedLogIds.add(logItem.id);
-            out.appendChild(renderLogEntry(logItem));
-            added = true;
-          }
-        }
-        if (added) {
-          trimTerminalLogs();
-          if (isScrolledToBottom) {
-            out.scrollTop = out.scrollHeight;
-          }
-        }
+        if (welcome) welcome.remove();
+        out.append(...nodes);
+        trimTerminalLogs();
+        if (isScrolledToBottom) out.scrollTop = out.scrollHeight;
+      } else if (logs.length === 0 && out.childElementCount === 0) {
+        out.appendChild(renderWelcomeBanner(res.user, res.host));
       }
       // Commit the cursor only after processing the whole page, including empty
       // pages. If talking to an older backend, full polls still deduplicate IDs.
@@ -1819,9 +1865,6 @@
     renderServerStates();
     renderControls();
     syncTerminalLogs();
-    if (filesOpen && current && panel.open && lastFileServer !== current.name) {
-      void loadRemoteFiles(currentFileDir);
-    }
   }
 
   function log(name, text, cls) {
@@ -2451,9 +2494,17 @@
     if (mountMenuItem() || tries > 40) clearInterval(timer);
   }, 400);
   const keepAliveTimer = setInterval(() => {
+    if (document.hidden) return;
     if (!document.getElementById(ITEM_ID)) mountMenuItem();
   }, 2000);
   mountMenuItem();
+
+  function handleVisibilityChange() {
+    if (document.hidden) return;
+    mountMenuItem();
+    if (panel.open) void syncTerminalLogs();
+  }
+  document.addEventListener("visibilitychange", handleVisibilityChange);
 
   let moTimer = null;
   const mo = new MutationObserver(() => {
@@ -2466,6 +2517,8 @@
   mo.observe(document.body, { childList: true, subtree: true });
 
   window.__agy_ssh_cleanup = () => {
+    cancelPendingUiFrames();
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
     try { mo.disconnect(); } catch (e) {}
     try { clearInterval(timer); } catch (e) {}
     try { clearInterval(keepAliveTimer); } catch (e) {}
