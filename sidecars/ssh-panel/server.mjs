@@ -1218,36 +1218,55 @@ function json(res, obj, status = 200) {
   res.end(body);
 }
 
-function readBody(req, maxBytes = 80 * 1024 * 1024) {
+function readBody(req, maxBytes = 1024 * 1024, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let len = 0;
-    let failed = false;
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      chunks.length = 0;
+      if (err) {
+        // Drain, rather than destroy, so the route can still deliver a JSON error.
+        req.resume();
+        reject(err);
+      } else resolve(value);
+    };
+    const fail = (message, statusCode) => finish(Object.assign(new Error(message), { statusCode }));
+    const timer = setTimeout(() => fail("请求体接收超时", 408), timeoutMs);
     req.on("data", (c) => {
-      if (failed) return;
+      if (settled) return;
       len += c.length;
       if (len > maxBytes) {
-        failed = true;
-        reject(new Error(`请求体过大 (超过 ${Math.round(maxBytes / 1024 / 1024)}MB 限制)`));
+        fail(`请求体过大 (超过 ${maxBytes} 字节限制)`, 413);
         return;
       }
       chunks.push(c);
     });
     req.on("end", () => {
-      if (failed) return;
+      if (settled) return;
+      let body;
       try {
         const str = Buffer.concat(chunks).toString("utf8").trim();
-        resolve(str ? JSON.parse(str) : {});
+        body = str ? JSON.parse(str) : {};
       } catch {
-        reject(Object.assign(new Error("请求体 JSON 格式错误"), { statusCode: 400 }));
+        fail("请求体 JSON 格式错误", 400);
+        return;
       }
-    });
-    req.on("error", (err) => {
-      if (!failed) {
-        failed = true;
-        reject(err);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        fail("请求体必须是 JSON 对象", 400);
+        return;
       }
+      finish(null, body);
     });
+    req.on("aborted", () => fail("请求体接收中断", 400));
+    req.on("close", () => {
+      if (!settled) fail("请求体未接收完成", 400);
+    });
+    // Keep an error listener after settlement to absorb late transport failures.
+    req.on("error", (err) => finish(err));
   });
 }
 
