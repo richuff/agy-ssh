@@ -78,7 +78,7 @@ function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
 
     req.on("timeout", () => {
       req.destroy();
-      reject(new Error("请求 agy-ssh 后端服务超时"));
+      reject(new Error("请求 agy-ssh 后端服务超时（远端命令可能仍在执行）"));
     });
 
     if (payload) req.write(payload);
@@ -280,12 +280,13 @@ async function handleToolCall(name, args) {
       const { session, command, timeout, verbose, maxOutputChars } = args || {};
       if (!session) throw new Error("缺少必需参数: session");
       if (!command) throw new Error("缺少必需参数: command");
+      const cmdTimeout = clampTimeout(timeout);
       const res = await apiRequest("POST", "/api/sessions/send", {
         session,
         command,
-        timeout: clampTimeout(timeout),
+        timeout: cmdTimeout,
         source: "mcp",
-      });
+      }, Math.max(305000, cmdTimeout + 20000));
       if (res.error) throw new Error(res.error);
       return formatExecResult(res, { verbose: !!verbose, maxOutputChars });
     }
@@ -312,12 +313,13 @@ async function handleToolCall(name, args) {
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!command) throw new Error("缺少必需参数: command");
       const fullCmd = cwd ? `cd ${shQuote(cwd)} && ${command}` : command;
+      const cmdTimeout = clampTimeout(timeout);
       const res = await apiRequest("POST", "/api/exec", {
         server: serverName,
         command: fullCmd,
-        timeout: clampTimeout(timeout),
+        timeout: cmdTimeout,
         source: "mcp",
-      });
+      }, Math.max(305000, cmdTimeout + 20000));
       if (res.error) throw new Error(res.error);
       return formatExecResult(res, { verbose: !!verbose, maxOutputChars, fallbackCwd: cwd });
     }
