@@ -61,6 +61,7 @@ function harness({ onConnect = () => {}, systemKeys = "", pins = {} } = {}) {
     + "\nconst sessionManager = new SessionManager();\n"
     + "this.manager = sessionManager; this.match = matchKnownHostPattern;\n"
     + "this.route = async function(req, res, p, method) {\n"
+    + section(source, '    if (p === "/api/connection/status"', "    /* ---- 执行命令")
     + section(source, '    if (p === "/api/exec" &&', "    /* ---- 批量执行命令")
     + section(source, '    if (p === "/api/known-hosts/remove"', '\n    return json(res, { error: "not found"')
     + "\n};";
@@ -206,3 +207,23 @@ test("host reset preserves unrelated aliases, pins, and comments on a shared sys
   assert.equal(JSON.parse(h.files.get("/pins"))["alias:22"], "alias-pin");
   assert.match(h.files.get("/home/test/.ssh/known_hosts.agy-ssh.bak"), /host,alias/);
 });
+
+for (const all of [false, true]) {
+  test(`disconnect ${all ? "all" : "server"} cancels a real PersistentSession connect without exec fallback`, async () => {
+    let started;
+    const connecting = new Promise((resolve) => { started = resolve; });
+    const h = harness({ onConnect: () => started() });
+    const pending = h.exec();
+    await connecting;
+    const disconnected = await h.route({ body: { action: "disconnect", ...(all ? {} : { server: "A" }) } }, {}, "/api/connection/status", "POST");
+    assert.equal(disconnected.body.closed, 1);
+    const result = await pending;
+    assert.equal(result.status, 409);
+    assert.equal(result.body.ok, false);
+    assert.equal(h.fallbackHosts.length, 0);
+    assert.equal(h.manager.sessions.size, 0);
+    assert.equal(h.manager.inFlight.size, 0);
+    assert.equal(h.manager.pendingDefaults.size, 0);
+    assert.equal(h.manager.aliases.size, 0);
+  });
+}
