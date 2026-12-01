@@ -219,8 +219,10 @@ function connectionCredential(server, body = {}) {
     return { credential };
   }
   if (body.username || body.password) {
+    const portProvided = body.port !== undefined && body.port !== null && body.port !== "";
     if (body.hostname !== undefined &&
-        (body.hostname !== (server.hostname || server.name) || body.port !== (server.port || 22))) {
+        (body.hostname !== (server.hostname || server.name) ||
+         (portProvided && Number(body.port) !== Number(server.port || 22)))) {
       return { error: "服务器地址已变更，请刷新后重新连接" };
     }
     return {
@@ -1059,8 +1061,22 @@ function cleanServer(s) {
   };
 }
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (origin === "null") return true;
+  return /^(?:file:\/\/|vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$)/i.test(origin);
+}
+
 const server = http.createServer(async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({ ok: false, error: "Forbidden origin" }));
+  }
+  if (origin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
@@ -1191,6 +1207,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === "/api/credential/decrypt" && method === "POST") {
+      if (process.env.AGY_SSH_ALLOW_DECRYPT !== "1") {
+        return json(res, { ok: false, error: "出于安全策略，默认禁用明文凭据导出接口" }, 403);
+      }
       const b = await readBody(req);
       const c = loadCreds().find((x) => x.id === String(b.id || ""));
       if (!c) return json(res, { ok: false, error: "凭据未找到" }, 404);
@@ -1578,7 +1597,7 @@ const server = http.createServer(async (req, res) => {
       const resMem = await s.run("free -m 2>/dev/null || cat /proc/meminfo | head -4", 5000);
       const resDisk = await s.run("df -h / 2>/dev/null | tail -1", 5000);
 
-      return json(res, {
+      const payload = {
         ok: true,
         server: name,
         uptime: resUptime.stdout.trim(),
@@ -1586,7 +1605,14 @@ const server = http.createServer(async (req, res) => {
         disk: resDisk.stdout.trim(),
         cwd: s.cwd,
         checkedAt: new Date().toISOString(),
-      });
+      };
+      if (b.detailed === true) {
+        const resPs = await s.run("ps aux --sort=-%cpu 2>/dev/null | head -n 6 || ps -ef | head -n 6", 5000);
+        const resInode = await s.run("df -i / 2>/dev/null | tail -1", 5000);
+        payload.topProcesses = resPs.stdout.trim();
+        payload.inodeUsage = resInode.stdout.trim();
+      }
+      return json(res, payload);
     }
 
     /* ---- 远程文件管理器 API (/api/files & /api/files/*) ---- */
@@ -1689,26 +1715,36 @@ const server = http.createServer(async (req, res) => {
       if (!srvName || !targetPath) {
         return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
       }
-      if (targetPath === "/" || targetPath === "." || targetPath === "..") {
-        return json(res, { ok: false, error: "禁止删除根目录或当前目录本身" }, 400);
+      if (targetPath === "/" || targetPath === "." || targetPath === ".." || targetPath === "~" || targetPath === "$HOME") {
+        return json(res, { ok: false, error: "禁止删除根目录、主目录或当前目录本身" }, 400);
       }
+      const PROTECTED_DIRS = new Set(["/", "/home", "/root", "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/opt", "/boot", "/dev", "/proc", "/sys"]);
       try {
         const { session, sftp } = await getSftpContext(srvName, b);
+        const homeDir = await sftpRealpath(sftp, ".").catch(() => "");
         const resolvedTarget = await resolveRemotePath(sftp, session, targetPath);
+        if (PROTECTED_DIRS.has(resolvedTarget) || (homeDir && resolvedTarget === homeDir)) {
+          try { sftp.end(); } catch {}
+          return json(res, { ok: false, error: `禁止删除受保护目录: ${resolvedTarget}` }, 400);
+        }
 
+        let isDirTarget = false;
         await new Promise((resolve, reject) => {
           sftp.stat(resolvedTarget, (statErr, stats) => {
             if (statErr) {
               try { sftp.end(); } catch {}
               return reject(statErr);
             }
-            const isDir = typeof stats.isDirectory === "function"
+            isDirTarget = typeof stats.isDirectory === "function"
               ? stats.isDirectory()
               : ((stats.mode & 0o170000) === 0o040000);
-            const fn = isDir ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
+            const fn = isDirTarget ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
             fn(resolvedTarget, (delErr) => {
               try { sftp.end(); } catch {}
-              if (delErr) reject(delErr);
+              if (delErr) {
+                if (isDirTarget) return reject(Object.assign(new Error("目录非空或无权删除（当前仅支持删除文件或空目录）"), { statusCode: 400 }));
+                reject(delErr);
+              }
               else resolve();
             });
           });
@@ -1716,7 +1752,7 @@ const server = http.createServer(async (req, res) => {
         audit({ action: "files-delete", server: srvName, path: resolvedTarget, ok: true });
         return json(res, { ok: true, path: resolvedTarget });
       } catch (err) {
-        return json(res, { ok: false, error: err.message || String(err) }, 500);
+        return json(res, { ok: false, error: err.message || String(err) }, err.statusCode || 500);
       }
     }
 
