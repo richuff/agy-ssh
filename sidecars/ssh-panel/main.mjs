@@ -54,16 +54,54 @@ function readApiConfig() {
 
 function fetchJson(url, timeout = 4000) {
   return new Promise((resolve, reject) => {
-    const req = http.get(url, { timeout }, (res) => {
-      let b = "";
-      res.on("data", (c) => (b += c));
+    let settled = false;
+    let response;
+    let timer;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const req = http.get(url, (res) => {
+      response = res;
+      let body = "";
+      let bytes = 0;
+      res.setEncoding("utf8");
+      res.on("error", finish);
+      res.on("aborted", () => finish(new Error("DevTools response aborted")));
+      res.on("close", () => {
+        if (!res.complete) finish(new Error("DevTools response closed before completion"));
+      });
+      if (res.statusCode !== 200) {
+        finish(new Error(`DevTools HTTP ${res.statusCode}`));
+        res.destroy();
+        return;
+      }
+      res.on("data", (chunk) => {
+        if (settled) return;
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > 4 * 1024 * 1024) {
+          finish(new Error("DevTools response exceeds 4 MiB"));
+          res.destroy();
+          req.destroy();
+          return;
+        }
+        body += chunk;
+      });
       res.on("end", () => {
-        try { resolve(JSON.parse(b)); }
-        catch (e) { reject(e); }
+        if (settled) return;
+        try { finish(null, JSON.parse(body)); }
+        catch (err) { finish(err); }
       });
     });
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
+    req.on("error", finish);
+    timer = setTimeout(() => {
+      finish(new Error("DevTools request timeout"));
+      response?.destroy();
+      req.destroy();
+    }, timeout);
   });
 }
 
@@ -73,21 +111,50 @@ class Cdp {
     this.ws = null;
     this.id = 0;
     this.pending = new Map();
+    this.cancelConnect = null;
+  }
+  rejectPending(err) {
+    for (const pending of this.pending.values()) pending.reject(err);
+    this.pending.clear();
   }
   connect() {
+    this.close();
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(this.wsUrl);
       this.ws = ws;
-      const t = setTimeout(() => reject(new Error("connect timeout")), 8000);
-      ws.addEventListener("open", () => { clearTimeout(t); resolve(); });
-      ws.addEventListener("error", (e) => {
-        clearTimeout(t);
-        reject(new Error("ws error: " + (e?.message || "unknown")));
+      let settled = false;
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.cancelConnect = null;
+        if (err) reject(err);
+        else resolve();
+      };
+      const terminate = (err) => {
+        finish(err);
+        if (this.ws !== ws) return;
+        this.ws = null;
+        this.rejectPending(err);
+        try { ws.close(); } catch (_) {}
+      };
+      const timer = setTimeout(() => terminate(new Error("connect timeout")), 8000);
+      this.cancelConnect = finish;
+      ws.addEventListener("open", () => {
+        if (this.ws !== ws) {
+          try { ws.close(); } catch (_) {}
+          return;
+        }
+        finish();
       });
+      ws.addEventListener("error", (e) => terminate(new Error("ws error: " + (e?.message || "unknown"))));
+      ws.addEventListener("close", () => terminate(new Error("cdp closed")));
       ws.addEventListener("message", (ev) => {
+        if (this.ws !== ws) return;
         let msg;
         try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : String(ev.data)); }
         catch { return; }
+        if (!msg || typeof msg !== "object") return;
         if (msg.id != null && this.pending.has(msg.id)) {
           const { resolve: rs, reject: rj } = this.pending.get(msg.id);
           this.pending.delete(msg.id);
@@ -117,7 +184,15 @@ class Cdp {
       catch (e) { clearTimeout(timer); this.pending.delete(id); reject(e); }
     });
   }
-  close() { try { this.ws?.close(); } catch (e) {} }
+  close() {
+    const ws = this.ws;
+    this.ws = null;
+    const err = new Error("cdp closed");
+    this.cancelConnect?.(err);
+    this.cancelConnect = null;
+    this.rejectPending(err);
+    try { ws?.close(); } catch (_) {}
+  }
 }
 
 let cdp = null;
@@ -215,6 +290,7 @@ async function tick() {
   } catch (e) {
     failures++;
     LOG("tick 失败:", e.message);
+    if (cdp) cdp.close();
     cdp = null; sessionId = null;
   }
 
