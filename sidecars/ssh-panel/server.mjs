@@ -964,6 +964,7 @@ class SessionManager {
       for (const s of this.inFlight) {
         this.bumpServerEpoch(s.server);
         try { s.close(); } catch (e) {}
+        count++;
       }
       for (const [, s] of this.sessions.entries()) {
         this.bumpServerEpoch(s.server);
@@ -993,6 +994,7 @@ class SessionManager {
       if (s.server === serverName) {
         try { s.close(); } catch (e) {}
         if (s.alias) this.aliases.delete(s.alias.toLowerCase());
+        count++;
       }
     }
     for (const s of [...this.sessions.values()]) {
@@ -1108,9 +1110,19 @@ class SessionManager {
     const { credential: cred, error } = connectionCredential(srv, options);
     if (error) throw Object.assign(new Error(error), { statusCode: 400, noFallback: true });
 
+    // Session IDs are a server-owned namespace. Client-selected IDs can shadow
+    // another session or the reserved "all" close operation.
+    if (options.id !== undefined) {
+      throw Object.assign(new Error("会话 ID 由服务器生成，请使用 alias 指定别名"), {
+        statusCode: 400, noFallback: true,
+      });
+    }
+    const id = "sess_" + randomUUID().replace(/-/g, "").slice(0, 12);
+    if (this.sessions.has(id) || [...this.inFlight].some((s) => s.id === id)) {
+      throw Object.assign(new Error("会话 ID 冲突，请重试"), { statusCode: 409, noFallback: true });
+    }
     const epoch = this.getServerEpoch(serverName);
     const alias = this.allocateAlias(serverName, options.alias);
-    const id = options.id || ("sess_" + randomUUID().replace(/-/g, "").slice(0, 12));
     const aliasKey = alias.toLowerCase();
     // 提前预留别名，防止并发创建时分配到同名别名
     this.aliases.set(aliasKey, id);
@@ -1778,7 +1790,7 @@ const server = http.createServer(async (req, res) => {
           },
         });
       } catch (err) {
-        return json(res, { ok: false, error: err.message }, 500);
+        return json(res, { ok: false, error: err.message }, err?.statusCode || 500);
       }
     }
 
@@ -1869,10 +1881,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (action === "disconnect") {
         const srv = String(b.server || "");
-        let closed = 0;
-        for (const s of sessionManager.list()) {
-          if (!srv || s.server === srv) closed += await sessionManager.close(s.id);
-        }
+        const closed = srv ? await sessionManager.closeByServer(srv) : await sessionManager.close("all");
         return json(res, { ok: true, closed });
       }
       if (action === "cleanup") {
