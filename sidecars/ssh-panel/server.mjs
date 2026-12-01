@@ -31,6 +31,7 @@
  *   - 除非 Antigravity 宿主重启（本 Sidecar 进程退出），否则会话持续存活
  */
 import http from "node:http";
+import { StringDecoder } from "node:string_decoder";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 const require = createRequire(import.meta.url);
@@ -270,27 +271,40 @@ function connectionCredential(server, body = {}) {
 
 /* ---------------- 一次性 SSH 执行（回退/测试用） ---------------- */
 let knownHostsCache = null;
-function matchKnownHostPattern(patternField, host, port = 22) {
+function matchKnownHostPattern(patternField, host, port = 22, allowPatterns = false) {
   const pNum = Number(port) || 22;
-  const target = pNum === 22 ? host : `[${host}]:${pNum}`;
-  const alt22 = pNum === 22 ? `[${host}]:22` : null;
+  const targets = pNum === 22 ? [host, `[${host}]:22`] : [`[${host}]:${pNum}`];
+  let matched = false;
   for (const rawEntry of patternField.split(",")) {
-    const entry = rawEntry.trim();
+    let entry = rawEntry.trim();
     if (!entry) continue;
+    const negated = entry.startsWith("!");
+    if (negated) entry = entry.slice(1);
+    let entryMatches = false;
     if (entry.startsWith("|1|")) {
-      const segs = entry.split("|"); // ["", "1", saltB64, hashB64]
+      const segs = entry.split("|");
       if (segs.length === 4) {
         try {
           const salt = Buffer.from(segs[2], "base64");
-          if (createHmac("sha1", salt).update(target).digest("base64") === segs[3]) return true;
-          if (alt22 && createHmac("sha1", salt).update(alt22).digest("base64") === segs[3]) return true;
+          entryMatches = targets.some((target) =>
+            createHmac("sha1", salt).update(target).digest("base64") === segs[3]);
         } catch {}
       }
-    } else if (entry === target || (alt22 && entry === alt22)) {
-      return true;
+    } else {
+      // Verification honors OpenSSH patterns; reset operations retain exact
+      // endpoint matching so they cannot delete shared wildcard trust records.
+      if (allowPatterns) {
+        const escaped = entry.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp("^" + escaped.replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i");
+        entryMatches = targets.some((target) => re.test(target));
+      } else {
+        entryMatches = targets.includes(entry);
+      }
     }
+    if (entryMatches && negated) return false;
+    if (entryMatches) matched = true;
   }
-  return false;
+  return matched;
 }
 
 function createHostVerifier(host, port = 22) {
@@ -301,33 +315,42 @@ function createHostVerifier(host, port = 22) {
       const buf = Buffer.isBuffer(key) ? key : Buffer.from(String(key));
       const fp = createHash("sha256").update(buf).digest("base64");
       const rawB64 = buf.toString("base64");
+      // Revocations override every trust source, including an existing private pin.
+      // Read the system file on each handshake so revocations take effect immediately.
+      let matchedAny = false;
+      let trustedBySystem = false;
+      const sysKh = path.join(homedir(), ".ssh", "known_hosts");
+      if (existsSync(sysKh)) {
+        for (const line of readFileSync(sysKh, "utf8").split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith("#")) continue;
+          const parts = t.split(/\s+/);
+          const marker = parts[0].startsWith("@") ? parts.shift() : "";
+          if (parts.length < 3 || !matchKnownHostPattern(parts[0], host, pNum, true)) continue;
+          if (marker === "@revoked" && parts[2] === rawB64) {
+            console.warn(`[agy-ssh] 主机密钥已撤销 (${hostId})，已拒绝连接！`);
+            return false;
+          }
+          // CA keys and unknown markers are not ordinary server host keys.
+          if (marker) continue;
+          matchedAny = true;
+          if (parts[2] === rawB64) trustedBySystem = true;
+        }
+      }
       if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
       if (knownHostsCache[hostId]) {
         const ok = knownHostsCache[hostId] === fp;
         if (!ok) console.warn(`[agy-ssh] 主机密钥指纹不匹配 (${hostId})，已拒绝连接！`);
         return ok;
       }
-      const sysKh = path.join(homedir(), ".ssh", "known_hosts");
-      if (existsSync(sysKh)) {
-        let matchedAny = false;
-        for (const line of readFileSync(sysKh, "utf8").split(/\r?\n/)) {
-          const t = line.trim();
-          if (!t || t.startsWith("#")) continue;
-          const parts = t.split(/\s+/);
-          if (parts.length < 3) continue;
-          if (matchKnownHostPattern(parts[0], host, pNum)) {
-            matchedAny = true;
-            if (parts[2] === rawB64) {
-              knownHostsCache[hostId] = fp;
-              writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
-              return true;
-            }
-          }
-        }
-        if (matchedAny) {
-          console.warn(`[agy-ssh] 主机密钥与 ~/.ssh/known_hosts 不匹配 (${hostId})，已拒绝连接！`);
-          return false;
-        }
+      if (trustedBySystem) {
+        knownHostsCache[hostId] = fp;
+        writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+        return true;
+      }
+      if (matchedAny) {
+        console.warn(`[agy-ssh] 主机密钥与 ~/.ssh/known_hosts 不匹配 (${hostId})，已拒绝连接！`);
+        return false;
       }
       // 首次连接（TOFU）：记录指纹供后续校验
       knownHostsCache[hostId] = fp;
@@ -359,9 +382,15 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
       conn.exec(command, (err, stream) => {
         if (err) return finish({ ok: false, code: -1, err: err.message });
         let out = "", stderr = "";
-        stream.on("data", (d) => { out = appendBounded(out, d.toString()); });
-        stream.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
-        stream.on("close", (code) => finish({ ok: code === 0, code: code ?? -1, out, err: stderr }));
+        const stdoutDecoder = new StringDecoder("utf8");
+        const stderrDecoder = new StringDecoder("utf8");
+        stream.on("data", (d) => { out = appendBounded(out, stdoutDecoder.write(d)); });
+        stream.stderr.on("data", (d) => { stderr = appendBounded(stderr, stderrDecoder.write(d)); });
+        stream.on("close", (code) => {
+          out = appendBounded(out, stdoutDecoder.end());
+          stderr = appendBounded(stderr, stderrDecoder.end());
+          finish({ ok: code === 0, code: code ?? -1, out, err: stderr });
+        });
       });
     });
     conn.on("error", (e) => finish({ ok: false, code: -1, err: e.message }));
@@ -400,8 +429,8 @@ function execSSHSpawn(server, command, cred, timeoutMs) {
     const timer = setTimeout(() => {
       if (!done) { done = true; p.kill(); resolve({ ok: false, code: -1, out, err: err + "\n[超时]" }); }
     }, timeoutMs);
-    p.stdout.on("data", (c) => { out = appendBounded(out, c); });
-    p.stderr.on("data", (c) => { err = appendBounded(err, c); });
+    p.stdout.setEncoding("utf8").on("data", (c) => { out = appendBounded(out, c); });
+    p.stderr.setEncoding("utf8").on("data", (c) => { err = appendBounded(err, c); });
     p.on("close", (code) => {
       if (done) return;
       done = true; clearTimeout(timer);
@@ -468,7 +497,6 @@ class PersistentSession {
     this.client = null;
     this.stream = null;
     this.reconnecting = false;
-    this.stderrGraceTimer = null;
     this.connectGen = 0;
     this._cancelPendingInit = null;
   }
@@ -529,6 +557,8 @@ class PersistentSession {
           }
 
           // 直接通过底层 stream 进行一次性哨兵同步，绝不走 this.run() 队列，避免重连时与 processQueue 死锁
+          const stdoutDecoder = new StringDecoder("utf8");
+          const stderrDecoder = new StringDecoder("utf8");
           const initSentinel = "__AGY_INIT_" + randomUUID().replace(/-/g, "").slice(0, 8) + "__";
           let initBuf = "";
           let initDone = false;
@@ -553,12 +583,12 @@ class PersistentSession {
             this.lastActiveAt = Date.now();
             stream.on("data", (d) => {
               if (myGen !== this.connectGen || this.stream !== stream) return;
-              this.stdoutBuf = appendBounded(this.stdoutBuf, d.toString("utf8"));
+              this.stdoutBuf = appendBounded(this.stdoutBuf, stdoutDecoder.write(d));
               this.checkCompletion();
             });
             stream.stderr.on("data", (d) => {
               if (myGen !== this.connectGen || this.stream !== stream) return;
-              this.stderrBuf = appendBounded(this.stderrBuf, d.toString("utf8"));
+              this.stderrBuf = appendBounded(this.stderrBuf, stderrDecoder.write(d));
               this.checkCompletion();
             });
             stream.on("close", () => {
@@ -576,7 +606,7 @@ class PersistentSession {
             failConnect(new Error("会话已关闭"));
           };
           const onInitData = (d) => {
-            initBuf = appendBounded(initBuf, d.toString("utf8"));
+            initBuf = appendBounded(initBuf, stdoutDecoder.write(d));
             const marker = initSentinel + ":";
             const idx = initBuf.indexOf(marker);
             if (idx !== -1) {
@@ -587,7 +617,7 @@ class PersistentSession {
           };
           stream.on("data", onInitData);
           try {
-            stream.write(`printf "\\n${initSentinel}:%s\\n" "$PWD"\n`);
+            stream.write(`exec 8>&1 9>&2; printf "\\n${initSentinel}:%s\\n" "$PWD"\n`);
           } catch (_) {
             finishInit(null);
           }
@@ -721,7 +751,6 @@ class PersistentSession {
         const ms = Date.now() - task.startAt;
         const timedOutStdout = this.stdoutBuf;
         const timedOutStderr = this.stderrBuf;
-        if (this.stderrGraceTimer) { clearTimeout(this.stderrGraceTimer); this.stderrGraceTimer = null; }
         this.currentTask = null;
         this.running = false;
         this.queue.shift();
@@ -745,13 +774,13 @@ class PersistentSession {
       }
     }, task.timeout);
 
-    // 格式：执行真实命令后，同时向 stdout 与 stderr 打印哨兵标记，实现双流隔离分帧
-    const wrapped = `${task.cmd}\n__agy_rc=$?; printf "\\n${sentinel}:%d:%s\\n" "$__agy_rc" "$PWD"; printf "\\n${sentinel}_ERR\\n" >&2\n`;
+    // Fds 8/9 are reserved at shell initialization. Control markers survive user
+    // redirects of stdout/stderr; both markers must arrive before reusing the stream.
+    const wrapped = `${task.cmd}\n__agy_rc=$?; printf "\\n${sentinel}:%d:%s\\n" "$__agy_rc" "$PWD" >&8; printf "\\n${sentinel}_ERR\\n" >&9\n`;
     try {
       this.stream.write(wrapped);
     } catch (e) {
       clearTimeout(task.timer);
-      if (this.stderrGraceTimer) { clearTimeout(this.stderrGraceTimer); this.stderrGraceTimer = null; }
       this.currentTask = null;
       this.running = false;
       this.queue.shift();
@@ -770,10 +799,6 @@ class PersistentSession {
   finishTask(task, code, cwd, stdoutIdx, stderrIdx = -1) {
     if (this.currentTask !== task) return;
     clearTimeout(task.timer);
-    if (this.stderrGraceTimer) {
-      clearTimeout(this.stderrGraceTimer);
-      this.stderrGraceTimer = null;
-    }
     const out = this.stdoutBuf.slice(0, stdoutIdx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
     const rawErr = stderrIdx !== -1 ? this.stderrBuf.slice(0, stderrIdx) : this.stderrBuf;
     const err = rawErr.replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
@@ -816,13 +841,8 @@ class PersistentSession {
       this.finishTask(task, code, cwd, idx, errIdx);
       return;
     }
-    // 若用户命令重定向了 stderr (如 exec 2>/dev/null)，_ERR 哨兵不会到达；等待 50ms 宽限期后直接结束，避免卡死
-    if (!this.stderrGraceTimer) {
-      this.stderrGraceTimer = setTimeout(() => {
-        this.stderrGraceTimer = null;
-        this.finishTask(task, code, cwd, idx, -1);
-      }, 50);
-    }
+    // No wall-clock grace period: delayed stderr is still part of this task.
+    // If a command closes the reserved fd, the task timeout resets the connection.
   }
 
   close() {
@@ -831,10 +851,6 @@ class PersistentSession {
     if (this._cancelPendingInit) {
       try { this._cancelPendingInit(); } catch (_) {}
       this._cancelPendingInit = null;
-    }
-    if (this.stderrGraceTimer) {
-      clearTimeout(this.stderrGraceTimer);
-      this.stderrGraceTimer = null;
     }
     const pending = [];
     if (this.currentTask) {
@@ -2084,7 +2100,7 @@ const server = http.createServer(async (req, res) => {
 
         let isDirTarget = false;
         await new Promise((resolve, reject) => {
-          sftp.stat(resolvedTarget, (statErr, stats) => {
+          sftp.lstat(resolvedTarget, (statErr, stats) => {
             if (statErr) {
               try { sftp.end(); } catch {}
               return reject(statErr);
