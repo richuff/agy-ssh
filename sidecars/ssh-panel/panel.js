@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v10";
+  const PANEL_VERSION = "20261201-v11";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1251,13 +1251,13 @@
   }
 
   function joinRemotePath(base, name) {
-    const b = (base || "~").trim().replace(/\/+$/, "");
+    const b = (base || "~").replace(/\/+$/, "");
     if (!b || b === "/") return "/" + name.replace(/^\/+/, "");
     return b + "/" + name.replace(/^\/+/, "");
   }
 
   function parentRemotePath(p) {
-    const clean = (p || "~").trim().replace(/\/+$/, "");
+    const clean = (p || "~").replace(/\/+$/, "");
     if (!clean || clean === "/" || clean === "~" || clean === ".") return "/";
     const idx = clean.lastIndexOf("/");
     if (idx <= 0) return "/";
@@ -1284,7 +1284,7 @@
       return;
     }
     const srvName = current.name;
-    const reqPath = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")).trim() || "~";
+    const reqPath = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")) || "~";
     filesLoading = true;
     renderControls();
     fileSummaryEl.textContent = "正在加载目录…";
@@ -1385,7 +1385,7 @@
     if (!current || !serviceAvailable || !fileList?.length) return;
     const files = Array.from(fileList);
     const srvName = current.name;
-    const remoteDir = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+    const remoteDir = filePathInput.value || currentFileDir || currentServerCwd || "~";
 
     if (!filesOpen) setFilesOpen(true);
 
@@ -1463,7 +1463,7 @@
   function promptNewFolder() {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
-    const baseDir = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+    const baseDir = filePathInput.value || currentFileDir || currentServerCwd || "~";
     const fields = `
       <label class="as-field">新建文件夹名称
         <input class="no-focus-ring" name="folder_name" required placeholder="例如 logs 或 deploy" autocomplete="off">
@@ -1471,7 +1471,7 @@
       </label>
     `;
     openDialog("新建远程文件夹", fields, async (form) => {
-      const name = (form.get("folder_name") || "").trim();
+      const name = form.get("folder_name") || "";
       if (!name) throw new Error("请输入文件夹名称");
       await request("/api/files/mkdir", {
         method: "POST",
@@ -1523,7 +1523,7 @@
   filePathInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      void loadRemoteFiles(filePathInput.value.trim() || "~");
+      void loadRemoteFiles(filePathInput.value || "~");
     }
   });
   fileListEl.addEventListener("click", (e) => {
@@ -1560,7 +1560,7 @@
     if (!current || !serviceAvailable || !hasDraggedFiles(e)) return;
     e.preventDefault();
     dragDepth++;
-    dropTargetDir.textContent = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+    dropTargetDir.textContent = filePathInput.value || currentFileDir || currentServerCwd || "~";
     dropOverlay.hidden = false;
   });
   workspaceEl.addEventListener("dragover", (e) => {
