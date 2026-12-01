@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261126-v7";
+  const PANEL_VERSION = "20261201-v8";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -2212,7 +2212,7 @@
       .catch((error) => ({ ok: false, error: error.message }));
     if (connectionResults.get(name) !== pending) return;
     const detail = result.err || result.error || "";
-    const hostKeyChanged = !result.ok && /HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i.test(detail);
+    const hostKeyChanged = !result.ok && /HOST IDENTIFICATION HAS CHANGED|Host key verification failed|Host denied \(verification failed\)/i.test(detail);
     connectionResults.set(name, { state: result.ok ? "ok" : "failed", hostKeyChanged, detail });
     if (!result.ok && (previous?.state !== "failed" || previous.detail !== detail)) {
       log(name, detail ? "连接失败：" + detail : "连接失败", "as-line-err");
@@ -2226,12 +2226,12 @@
 
   async function updateHostKey() {
     if (!current || activity || !connectionResults.get(current.name)?.hostKeyChanged) return;
-    const { name, hostname } = current;
+    const { name, hostname, port } = current;
     activity = "更新主机指纹中…";
     renderControls();
     try {
       const result = await request("/api/known-hosts/remove", {
-        method: "POST", body: { host: hostname || name },
+        method: "POST", body: { host: hostname || name, port: Number(port) || 22 },
       });
       connectionResults.delete(name);
       log(name, "已移除旧指纹并备份 known_hosts。再次点选服务器可测试连接。", "as-line-ok");
