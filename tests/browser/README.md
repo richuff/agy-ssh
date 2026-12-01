@@ -70,4 +70,27 @@ The full directory totals match in both versions. The harness traverses all 25 p
 
 This is **local paging, not virtual scrolling or backend pagination**: lists up to 200 items need no paging UI; larger lists mount up to 200 items plus a parent row. The entire API response stays in memory, original order and full totals are preserved, and every new listing/refresh resets to page one. Browser Find only searches the currently mounted page. This limits row formatting/DOM size, not payload size, SSH listing time, or the synchronous scan for full-directory counts.
 
+### Command typing and server-list rendering
+
+```sh
+node tests/browser/panel-server-rendering.mjs
+# Default baseline is the PR20 merge:
+node tests/browser/panel-server-rendering.mjs 9a351d1
+```
+
+Using 200 configured servers in Chromium 158.0.8127.0 on 2026-12-01:
+
+| Local synthetic workload | Before | After |
+| --- | ---: | ---: |
+| 100 command input events: disabled-property setter calls | 1,700 | 1 |
+| Same command events: observed DOM mutations | 501 | 1 |
+| 100 unchanged connection-state passes: observed DOM mutations | 80,200 | 0 |
+| 100 search inputs in one task/frame: server-list HTML writes | 100 | 1 |
+| 100 identical list/state renders: server-list HTML writes | 100 | 0 |
+| Focused row after identical renders | Lost | Preserved |
+
+The input counter instruments native input/button `disabled` setters for elements inside the panel. Mutation counts use a `MutationObserver` for subtree attributes/child lists (not layout/reflow or paint counts); redundant property assignments do not necessarily generate mutations. Search and repeat-render counts instrument the actual list's HTML setter. Query results/order match the baseline. Real browser interactions also verify whitespace/clear input, busy/offline transitions, server address and connection-indicator updates, row selection/connection tests, and execution of a command against the selected server, using a mocked API.
+
+Search waits at most for the next scheduled animation frame rather than using a fixed debounce. Events occurring in different frames still render separately. The list cache avoids replacing identical HTML, not building the HTML string or fetching configurations; state rendering still scans the mounted rows. No connection tests or API results are cached by this optimization. All browser harnesses use the same optional `runtime.mjs`.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
