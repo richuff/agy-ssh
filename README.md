@@ -139,7 +139,7 @@ The internal daemon runs locally on `127.0.0.1:18761`:
 | `/api/health-check` | POST | Retrieve CPU, memory, disk & system load |
 | `/api/sftp/upload` | POST | SFTP file upload `{ server, localPath, remotePath }` |
 | `/api/sftp/download` | POST | SFTP file download `{ server, remotePath, localPath }` |
-| `/api/history` | GET | Audit log and command execution history |
+| `/api/history` | GET | Full command history by default; `?view=commands` returns `{ ok: true, commands: [...] }` with the first 20 unique nonempty commands in existing newest-first order, without output/metadata |
 | `/api/test` | POST | Test connectivity and credentials `{ server }` |
 
 Safety and lifecycle notes:
@@ -175,6 +175,7 @@ Safety and lifecycle notes:
 - Download Base64 conversion processes at most 1 MiB of encoded characters per chunk, yielding between chunks with `scheduler.yield()` or a timer fallback. Supported browsers use `Uint8Array.fromBase64`; older browsers use bounded `atob`/copy loops. This avoids one full-file JS byte-copy task, but still receives/parses the complete JSON response and allocates the full output array/Blob. It is not streaming; legacy timer yielding can increase total conversion latency.
 - Log entries with at least 4,096 combined cleaned stdout/stderr characters use text nodes for their bodies when neither stream contains ESC, CR or NUL. This avoids HTML escaping/parsing for long plain text while keeping literal markup inert. Small messages and control/ANSI-containing entries retain the original HTML conversion path; output is not truncated beyond existing edge-newline trimming. This does not bound layout/paint cost or virtualize long output.
 - Once the host sidebar is available, menu recovery observes child-list changes only on the navigation element and its ancestor chain, not the whole document subtree. Missing sidebars temporarily use broad discovery, narrowing again after remount; structural ancestor changes refresh the scope. Startup retries, periodic missing-menu checks and visibility recovery remain. This avoids unrelated deep editor/log mutation records in steady state, not all observer activity.
+- The recent-command menu requests the compact `/api/history?view=commands` view rather than full history output/metadata. It accepts legacy full-history responses from older backends, preserves unchanged buttons/focus, and ignores stale responses. Every load still requests fresh data; this does not cache API results or change the default full-history/MCP response, history retention, or initial disk read/parse.
 - Run `npm test` for deterministic regressions. An optional Linux x64 Chromium comparison with a mocked API is documented in [tests/browser/README.md](tests/browser/README.md). Its operation counts are not a production FPS guarantee.
 
 ---

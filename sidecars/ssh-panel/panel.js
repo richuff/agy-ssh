@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v18";
+  const PANEL_VERSION = "20261201-v19";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -2334,13 +2334,24 @@
     }
   });
 
+  let historyRequestGeneration = 0;
+  let lastHistoryMarkup = null;
   async function loadHistory() {
+    const generation = ++historyRequestGeneration;
     try {
-      const result = await request("/api/history");
-      const commands = [...new Set((result.history || []).map((entry) => entry.command))].filter(Boolean).slice(0, 20);
-      history.hidden = !commands.length;
-      if (!commands.length) history.open = false;
-      $("[data-hist]").innerHTML = commands.map((cmd) => `<button type="button" data-cmd="${esc(cmd)}">${esc(cmd)}</button>`).join("");
+      const result = await request("/api/history?view=commands");
+      if (generation !== historyRequestGeneration) return;
+      // Older backends ignore the view parameter and return the original records.
+      const commands = Array.isArray(result.commands) ? result.commands.slice(0, 20)
+        : [...new Set((result.history || []).map((entry) => entry.command))].filter(Boolean).slice(0, 20);
+      const hidden = !commands.length;
+      if (history.hidden !== hidden) history.hidden = hidden;
+      if (hidden && history.open) history.open = false;
+      const markup = commands.map((cmd) => `<button type="button" data-cmd="${esc(cmd)}">${esc(cmd)}</button>`).join("");
+      if (markup !== lastHistoryMarkup) {
+        $("[data-hist]").innerHTML = markup;
+        lastHistoryMarkup = markup;
+      }
     } catch {}
   }
 
