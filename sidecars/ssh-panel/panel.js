@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v13";
+  const PANEL_VERSION = "20261201-v14";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -552,6 +552,14 @@
     display:inline-flex;align-items:center;gap:2px;opacity:0;transition:opacity .12s;
   }
   #${ROOT_ID} .as-file-row:hover .as-file-actions{opacity:1}
+  #${ROOT_ID} .as-file-pagination{
+    display:flex;align-items:center;justify-content:space-between;gap:4px;
+    padding:4px 8px;border-top:1px solid var(--border);font-size:11px;color:var(--muted);
+  }
+  #${ROOT_ID} .as-file-pagination .as-btn{flex:none}
+  #${ROOT_ID} .as-file-pagination [data-file-page-status]{
+    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
   #${ROOT_ID} .as-files-footer{
     display:flex;align-items:center;justify-content:space-between;gap:8px;
     padding:5px 10px;border-top:1px solid var(--border);background:var(--panel-alt);
@@ -868,6 +876,11 @@
               <div class="as-file-list" data-file-list role="list">
                 <p class="as-empty">选择并连接服务器后浏览文件</p>
               </div>
+              <nav class="as-file-pagination" data-file-pagination aria-label="目录分页" hidden>
+                <button class="as-btn as-xs as-quiet" type="button" data-file-prev aria-label="上一页文件">上一页</button>
+                <span data-file-page-status role="status" aria-live="polite" aria-atomic="true"></span>
+                <button class="as-btn as-xs as-quiet" type="button" data-file-next aria-label="下一页文件">下一页</button>
+              </nav>
               <footer class="as-files-footer">
                 <span data-file-summary>准备就绪</span>
                 <span class="as-drop-hint">${icon("upload")}支持拖拽文件上传</span>
@@ -929,6 +942,10 @@
   const filePathInput = $("[data-file-path]");
   const fileListEl = $("[data-file-list]");
   const fileSummaryEl = $("[data-file-summary]");
+  const filePagination = $("[data-file-pagination]");
+  const filePageStatus = $("[data-file-page-status]");
+  const filePrevBtn = $("[data-file-prev]");
+  const fileNextBtn = $("[data-file-next]");
   const fileUploadBtn = $("[data-file-upload-btn]");
   const fileInputEl = $("[data-file-input]");
   const fileMkdirBtn = $("[data-file-mkdir]");
@@ -946,6 +963,8 @@
   const renderedLogIds = new Set();
   let currentServerUser = "user", currentServerHost = "host", currentServerCwd = "~";
   let currentFileDir = "~", fileItems = [], filesLoading = false, lastFileServer = null;
+  const FILE_PAGE_SIZE = 200;
+  let filePageItems = [], filePage = 0;
   let toastTimer = null;
 
   const terminals = new Map();
@@ -1272,6 +1291,7 @@
     fileRefreshBtn.disabled = !canBrowseFiles || filesLoading;
     fileUpBtn.disabled = !canBrowseFiles || filesLoading;
     filePathInput.disabled = !canBrowseFiles;
+    updateFilePageControls();
   }
 
   /* ---- Remote File Browser & Drag-and-Drop Upload ---- */
@@ -1322,6 +1342,7 @@
   }
   async function performRemoteFilesLoad(targetPath) {
     const generation = ++fileRequestGeneration;
+    filePagination.hidden = true;
     if (!current || !serviceAvailable) {
       filesLoading = false;
       renderControls();
@@ -1369,6 +1390,34 @@
   }
 
   function renderFileList() {
+    // Keep the complete response in memory, but only format/parse one page of
+    // rows. Page changes reuse this snapshot and never re-fetch the directory.
+    filePageItems = fileItems.filter((item) => item && item.name !== "." && item.name !== "..");
+    let dirCount = 0;
+    for (const item of filePageItems) {
+      if (item.type === "dir" || item.type === "directory" || item.isDirectory) dirCount++;
+    }
+    fileSummaryEl.textContent = `${dirCount} 个文件夹, ${filePageItems.length - dirCount} 个文件`;
+    filePagination.hidden = filePageItems.length <= FILE_PAGE_SIZE;
+    renderFilePage(0);
+  }
+
+  function updateFilePageControls() {
+    const blocked = !current || !serviceAvailable || filesLoading;
+    filePrevBtn.disabled = blocked || filePage === 0;
+    fileNextBtn.disabled = blocked || (filePage + 1) * FILE_PAGE_SIZE >= filePageItems.length;
+  }
+
+  function changeFilePage(delta) {
+    if (!current || !serviceAvailable || filesLoading || filePagination.hidden) return;
+    renderFilePage(filePage + delta);
+  }
+
+  function renderFilePage(page) {
+    const lastPage = Math.max(0, Math.ceil(filePageItems.length / FILE_PAGE_SIZE) - 1);
+    filePage = Math.max(0, Math.min(lastPage, page));
+    const start = filePage * FILE_PAGE_SIZE;
+    const end = Math.min(start + FILE_PAGE_SIZE, filePageItems.length);
     const rows = [];
     if (currentFileDir && currentFileDir !== "/") {
       rows.push(`
@@ -1381,13 +1430,9 @@
       `);
     }
 
-    let dirCount = 0;
-    let fileCount = 0;
-    for (const item of fileItems) {
-      if (!item || item.name === "." || item.name === "..") continue;
+    for (let index = start; index < end; index++) {
+      const item = filePageItems[index];
       const isDir = item.type === "dir" || item.type === "directory" || item.isDirectory;
-      if (isDir) dirCount++;
-      else fileCount++;
       const fullPath = item.path || joinRemotePath(currentFileDir, item.name);
       const sizeText = isDir ? "目录" : formatBytes(item.size);
       const titleInfo = [item.name, item.permissions || "", item.mtime || ""].filter(Boolean).join(" · ");
@@ -1411,7 +1456,10 @@
     } else {
       fileListEl.innerHTML = rows.join("");
     }
-    fileSummaryEl.textContent = `${dirCount} 个文件夹, ${fileCount} 个文件`;
+    fileListEl.scrollTop = 0;
+    filePageStatus.textContent = filePageItems.length ? `${start + 1}–${end} / ${filePageItems.length}` : "0 / 0";
+    filePageStatus.title = filePageStatus.textContent;
+    updateFilePageControls();
   }
 
   function readFileAsBase64(file) {
@@ -1542,6 +1590,8 @@
   }
 
   /* File Explorer Events */
+  filePrevBtn.addEventListener("click", () => changeFilePage(-1));
+  fileNextBtn.addEventListener("click", () => changeFilePage(1));
   fileUploadBtn.addEventListener("click", () => {
     if (!current || !serviceAvailable) return;
     fileInputEl.value = "";
