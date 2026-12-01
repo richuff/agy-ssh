@@ -120,19 +120,21 @@ let serversCache = undefined;
 let credsCache = undefined;
 function loadServers() {
   if (serversCache === undefined) serversCache = readJson(SERVERS_FILE, null);
-  return serversCache;
+  return structuredClone(serversCache);
 }
 function saveServers(list) {
-  serversCache = list;
-  writeJson(SERVERS_FILE, list);
+  const snapshot = structuredClone(list);
+  writeJson(SERVERS_FILE, snapshot);
+  serversCache = snapshot;
 }
 function loadCreds() {
   if (credsCache === undefined) credsCache = readJson(CREDS_FILE, []);
-  return credsCache;
+  return structuredClone(credsCache);
 }
 function saveCreds(list) {
-  credsCache = list;
-  writeJson(CREDS_FILE, list);
+  const snapshot = structuredClone(list);
+  writeJson(CREDS_FILE, snapshot);
+  credsCache = snapshot;
 }
 
 /* ---------------- 首次/增量从 ~/.ssh/config 导入 (支持 Include 与 ProxyJump) ---------------- */
@@ -1709,7 +1711,16 @@ async function handleHttpRequest(req, res) {
         servers[index] = updated;
         saveServers(servers);
       } catch (error) {
-        if (!saved) saveCreds(credentials);
+        if (!saved) {
+          try {
+            saveCreds(credentials);
+          } catch (rollbackError) {
+            // Two files cannot be atomically replaced together. Keep each cache
+            // aligned with its last successful write and report failed recovery.
+            throw new AggregateError([error, rollbackError],
+              "服务器保存失败，凭据回滚也失败；可能保留未绑定凭据，请检查存储后重试");
+          }
+        }
         throw error;
       }
       audit({ action: "credential-save", name: credential.name, server: current.name });
