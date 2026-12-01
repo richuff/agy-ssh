@@ -152,6 +152,7 @@ Safety and lifecycle notes:
 
 - Default-session reuse requires the same authentication identity (credential role, username, key path, and decrypted password). Conflicting identities receive HTTP 409 without fallback: disconnect the old session or explicitly create a separate session. Explicit session IDs retain their identity; conflicting authentication overrides are rejected.
 - MCP backend HTTP responses are UTF-8 decoded across chunk boundaries, capped at 32 MiB, and use a total request deadline (including time receiving the response). Truncated responses fail rather than leaving calls pending.
+- Terminal polls are single-flight per current selection; stale terminal/directory responses cannot replace newer results. Empty online downloads are supported.
 
 ---
 
