@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v14";
+  const PANEL_VERSION = "20261201-v15";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1207,14 +1207,24 @@
     renderCurrent();
   }
 
+  let lastServerListHtml = null;
+  function setServerListHtml(html) {
+    if (html === lastServerListHtml) return;
+    srvList.innerHTML = html;
+    lastServerListHtml = html;
+  }
+
   function renderServers() {
-    $("[data-count]").textContent = servers.length ? String(servers.length) : "";
-    $("[data-filter]").hidden = !servers.length;
+    const count = $("[data-count]");
+    const filter = $("[data-filter]");
+    const countText = servers.length ? String(servers.length) : "";
+    if (count.textContent !== countText) count.textContent = countText;
+    if (filter.hidden !== !servers.length) filter.hidden = !servers.length;
     if (!servers.length) {
       const message = serviceAvailable
         ? "<strong>还没有服务器</strong>点击上方「新建」配置 SSH 主机。"
         : "<strong>无法加载服务器</strong>确认本地服务已启动后点击刷新。";
-      srvList.innerHTML = '<p class="as-empty">' + message + "</p>";
+      setServerListHtml('<p class="as-empty">' + message + "</p>");
       return;
     }
 
@@ -1227,11 +1237,11 @@
       groups.get(group).push(server);
     }
     if (!groups.size) {
-      srvList.innerHTML = '<p class="as-empty">没有匹配的服务器</p>';
+      setServerListHtml('<p class="as-empty">没有匹配的服务器</p>');
       return;
     }
 
-    srvList.innerHTML = [...groups].map(([group, list]) => {
+    setServerListHtml([...groups].map(([group, list]) => {
       const heading = groups.size === 1 && group === "默认"
         ? "" : `<p class="as-group">${esc(group)}</p>`;
       return heading + list.map((server) => {
@@ -1244,31 +1254,40 @@
           </span>
         </button>`;
       }).join("");
-    }).join("");
+    }).join(""));
   }
 
   function renderServerStates() {
     srvList.querySelectorAll("[data-name]").forEach((row) => {
       const state = connectionResults.get(row.dataset.name)?.state;
-      row.setAttribute("aria-pressed", String(current?.name === row.dataset.name));
+      const pressed = String(current?.name === row.dataset.name);
+      if (row.getAttribute("aria-pressed") !== pressed) row.setAttribute("aria-pressed", pressed);
       const dot = row.querySelector(".as-server-state");
-      dot.dataset.state = state || "";
-      dot.title = stateLabels[state] || "未测试";
-      dot.setAttribute("aria-label", dot.title);
+      const title = stateLabels[state] || "未测试";
+      if (dot.dataset.state !== (state || "")) dot.dataset.state = state || "";
+      if (dot.title !== title) dot.title = title;
+      if (dot.getAttribute("aria-label") !== title) dot.setAttribute("aria-label", title);
     });
     const activeDot = $("[data-active-dot]");
     if (activeDot) {
       const activeState = current ? connectionResults.get(current.name)?.state : "";
-      activeDot.dataset.state = activeState || "";
-      activeDot.title = stateLabels[activeState] || "";
+      const title = stateLabels[activeState] || "";
+      if (activeDot.dataset.state !== (activeState || "")) activeDot.dataset.state = activeState || "";
+      if (activeDot.title !== title) activeDot.title = title;
     }
+  }
+
+  function renderCommandControls() {
+    const disabled = !serviceAvailable || !current || !!activity;
+    if (input.disabled !== disabled) input.disabled = disabled;
+    const runDisabled = disabled || !input.value.trim();
+    if (runBtn.disabled !== runDisabled) runBtn.disabled = runDisabled;
   }
 
   function renderControls() {
     const canConnect = serviceAvailable && !!current && !activity;
     const canManage = serviceAvailable && !activity && !refreshBtn.disabled;
-    input.disabled = !canConnect;
-    runBtn.disabled = !canConnect || !input.value.trim();
+    renderCommandControls();
     editBtn.disabled = !canManage || !current;
     if (testConnBtn) testConnBtn.disabled = !canConnect;
     addBtn.disabled = !canManage;
@@ -2402,10 +2421,11 @@
     }
   }
 
-  search.addEventListener("input", () => {
+  const searchRender = createFrameBatcher(() => {
     renderServers();
     renderServerStates();
   });
+  search.addEventListener("input", () => searchRender.schedule());
   srvList.addEventListener("click", (event) => {
     const row = event.target.closest("[data-name]");
     if (!row) return;
@@ -2419,7 +2439,7 @@
     }
     testConnection(name);
   });
-  input.addEventListener("input", renderControls);
+  input.addEventListener("input", renderCommandControls);
   $("[data-command]").addEventListener("submit", (event) => {
     event.preventDefault();
     runCommand(input.value);
