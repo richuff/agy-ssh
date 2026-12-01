@@ -1038,13 +1038,31 @@ class SessionManager {
     }
   }
 
+  assertCredentialMatch(actual, requested) {
+    const same = (actual?.id || "") === (requested?.id || "") &&
+      (actual?.username || "") === (requested?.username || "") &&
+      (actual?.identityFile || "") === (requested?.identityFile || "") &&
+      ((actual?.password || "") === (requested?.password || "") ||
+        decrypt(actual?.password) === decrypt(requested?.password));
+    if (!same) throw Object.assign(new Error("登录身份与已有会话不一致，请先断开旧会话或显式创建新会话"), {
+      statusCode: 409, noFallback: true,
+    });
+  }
+
   async getOrCreateSession(serverName, options = {}) {
+    const srv = ensureServers().find((s) => s.name === serverName);
+    if (!srv) throw Object.assign(new Error(`服务器未找到: ${serverName}`), { statusCode: 404, noFallback: true });
+    const { credential, error } = connectionCredential(srv, options);
+    if (error) throw Object.assign(new Error(error), { statusCode: 400, noFallback: true });
     if (options.sessionId || options.session) {
       const sid = options.sessionId || options.session;
       const s = this.get(sid);
       if (!s) throw Object.assign(new Error(`会话未找到: ${sid}`), { statusCode: 404, noFallback: true });
       if (s.server !== serverName) {
         throw Object.assign(new Error(`会话 ${sid} 属于服务器 ${s.server}，与目标服务器 ${serverName} 不匹配`), { statusCode: 400, noFallback: true });
+      }
+      if (["credentialId", "username", "password"].some((key) => options[key] !== undefined)) {
+        this.assertCredentialMatch(s.cred, credential);
       }
       return s;
     }
@@ -1053,12 +1071,15 @@ class SessionManager {
     if (existingId) {
       const existing = this.sessions.get(existingId);
       if (existing && existing.state !== "closed") {
+        this.assertCredentialMatch(existing.cred, credential);
         return existing;
       }
     }
 
     if (this.pendingDefaults.has(serverName)) {
-      return await this.pendingDefaults.get(serverName);
+      const pending = this.pendingDefaults.get(serverName);
+      this.assertCredentialMatch(pending.credential, credential);
+      return await pending;
     }
 
     const epoch = this.getServerEpoch(serverName);
@@ -1071,6 +1092,7 @@ class SessionManager {
       this.serverDefaults.set(serverName, s.id);
       return s;
     })();
+    pending.credential = credential;
     this.pendingDefaults.set(serverName, pending);
     try {
       return await pending;
@@ -2285,37 +2307,39 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/sftp/upload" && method === "POST") {
       const b = await readBody(req);
       const { server: srvName, localPath, remotePath } = b;
-      if (!srvName || !localPath || !remotePath) {
-        return json(res, { ok: false, error: "缺少 server、localPath 或 remotePath" }, 400);
+      if (![srvName, localPath, remotePath].every((value) => typeof value === "string" && value.length > 0 && !value.includes("\0"))) {
+        return json(res, { ok: false, error: "server、localPath 和 remotePath 必须是非空字符串，且不能包含 NUL" }, 400);
       }
       const { sftp } = await getSftpContext(srvName, b);
 
-      return new Promise((resolve) => {
-        sftp.fastPut(localPath, remotePath, (putErr) => {
-          try { sftp.end(); } catch (_) {}
-          if (putErr) return resolve(json(res, { ok: false, error: putErr.message }, 500));
-          audit({ action: "sftp-upload", server: srvName, localPath, remotePath, ok: true });
-          resolve(json(res, { ok: true, localPath, remotePath }));
+      try {
+        await new Promise((resolve, reject) => {
+          sftp.fastPut(localPath, remotePath, (err) => err ? reject(err) : resolve());
         });
-      });
+        audit({ action: "sftp-upload", server: srvName, localPath, remotePath, ok: true });
+        return json(res, { ok: true, localPath, remotePath });
+      } finally {
+        try { sftp.end(); } catch (_) {}
+      }
     }
 
     if (p === "/api/sftp/download" && method === "POST") {
       const b = await readBody(req);
       const { server: srvName, remotePath, localPath } = b;
-      if (!srvName || !remotePath || !localPath) {
-        return json(res, { ok: false, error: "缺少 server、remotePath 或 localPath" }, 400);
+      if (![srvName, localPath, remotePath].every((value) => typeof value === "string" && value.length > 0 && !value.includes("\0"))) {
+        return json(res, { ok: false, error: "server、remotePath 和 localPath 必须是非空字符串，且不能包含 NUL" }, 400);
       }
       const { sftp } = await getSftpContext(srvName, b);
 
-      return new Promise((resolve) => {
-        sftp.fastGet(remotePath, localPath, (getErr) => {
-          try { sftp.end(); } catch (_) {}
-          if (getErr) return resolve(json(res, { ok: false, error: getErr.message }, 500));
-          audit({ action: "sftp-download", server: srvName, remotePath, localPath, ok: true });
-          resolve(json(res, { ok: true, remotePath, localPath }));
+      try {
+        await new Promise((resolve, reject) => {
+          sftp.fastGet(remotePath, localPath, (err) => err ? reject(err) : resolve());
         });
-      });
+        audit({ action: "sftp-download", server: srvName, localPath, remotePath, ok: true });
+        return json(res, { ok: true, localPath, remotePath });
+      } finally {
+        try { sftp.end(); } catch (_) {}
+      }
     }
 
     /* ---- known_hosts ---- */

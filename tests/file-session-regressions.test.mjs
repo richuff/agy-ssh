@@ -332,3 +332,42 @@ test("trailing slash cannot turn a file path into an unlink after parent resolut
   route(ctx, '    if (p === "/api/files/delete"', '    if ((p === "/api/files/read"');
   assert.equal((await ctx.route({}, {}, "/api/files/delete", "POST")).status, 400);
 });
+
+for (const pending of [false, true]) {
+  test(`default session rejects a different authentication identity (${pending ? "connecting" : "connected"})`, async () => {
+    const h = sessions();
+    h.ctx.decrypt = (value) => value || "";
+    h.state.servers[0].credentialId = "";
+    h.state.deferred = pending;
+    const first = h.manager.getOrCreateSession("A", { username: "root", password: "one" });
+    const cancelled = pending ? assert.rejects(first, /取消/) : null;
+    if (!pending) await first;
+    await assert.rejects(h.manager.getOrCreateSession("A", { username: "limited", password: "two" }),
+      (err) => err.statusCode === 409 && err.noFallback === true);
+    if (pending) { await h.manager.closeByServer("A"); await cancelled; }
+    else assert.equal((await h.manager.getOrCreateSession("A", { username: "root", password: "one" })).cred.username, "root");
+  });
+}
+test("session reuse compares decrypted passwords and checks explicit-session authentication", async () => {
+  const h = sessions();
+  h.state.servers[0].credentialId = "";
+  let nonce = 0;
+  h.ctx.encrypt = (value) => `${++nonce}:${value}`;
+  h.ctx.decrypt = (value) => value?.split(":").slice(1).join(":") || "";
+  const opts = { username: "root", password: "secret" };
+  const s = await h.manager.getOrCreateSession("A", opts);
+  assert.equal(await h.manager.getOrCreateSession("A", opts), s);
+  await assert.rejects(h.manager.getOrCreateSession("A", { ...opts, password: "changed" }), { statusCode: 409 });
+  await assert.rejects(h.manager.getOrCreateSession("A", { session: s.id, username: "limited" }), { statusCode: 409 });
+  assert.equal(await h.manager.getOrCreateSession("A", { session: s.id }), s);
+});
+
+test("credential role and key-path changes cannot silently reuse the default session", async () => {
+  const h = sessions();
+  const s = await h.manager.getOrCreateSession("A");
+  h.state.creds.push({ ...h.state.creds[0], id: "duplicate-role" });
+  await assert.rejects(h.manager.getOrCreateSession("A", { credentialId: "duplicate-role" }), { statusCode: 409 });
+  h.state.creds[0] = { ...h.state.creds[0], identityFile: "/different-key" };
+  await assert.rejects(h.manager.getOrCreateSession("A"), { statusCode: 409 });
+  assert.equal(h.manager.sessions.get(s.id), s);
+});
