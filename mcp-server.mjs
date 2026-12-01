@@ -575,19 +575,19 @@ function dispatchMessage(raw) {
   });
 }
 
-// 标准输入行缓冲流解析
-let inputBuffer = "";
-process.stdin.setEncoding("utf8");
+// Buffer by bytes: Content-Length counts UTF-8 bytes, not JS string units.
+// Decode only after a complete length-framed or newline-delimited body arrives.
+let inputBuffer = Buffer.alloc(0);
 
 process.stdin.on("data", (chunk) => {
-  inputBuffer += chunk;
+  inputBuffer = Buffer.concat([inputBuffer, chunk]);
 
   // 支持 Content-Length 帧与换行符分隔的 JSON-RPC 消息
   while (true) {
-    if (inputBuffer.startsWith("Content-Length:")) {
+    if (inputBuffer.subarray(0, 15).toString("ascii") === "Content-Length:") {
       const headerEnd = inputBuffer.indexOf("\r\n\r\n");
       if (headerEnd === -1) break;
-      const match = inputBuffer.slice(0, headerEnd).match(/Content-Length:\s*(\d+)/i);
+      const match = inputBuffer.subarray(0, headerEnd).toString("ascii").match(/Content-Length:\s*(\d+)/i);
       if (!match) {
         inputBuffer = inputBuffer.slice(headerEnd + 4);
         sendError(null, -32700, "Invalid Content-Length header");
@@ -598,11 +598,11 @@ process.stdin.on("data", (chunk) => {
       if (inputBuffer.length < totalLen) break;
       const body = inputBuffer.slice(headerEnd + 4, totalLen);
       inputBuffer = inputBuffer.slice(totalLen);
-      dispatchMessage(body);
+      dispatchMessage(body.toString("utf8"));
     } else {
       const newlineIndex = inputBuffer.indexOf("\n");
       if (newlineIndex === -1) break;
-      const line = inputBuffer.slice(0, newlineIndex).trim();
+      const line = inputBuffer.subarray(0, newlineIndex).toString("utf8").trim();
       inputBuffer = inputBuffer.slice(newlineIndex + 1);
       if (line) dispatchMessage(line);
     }
