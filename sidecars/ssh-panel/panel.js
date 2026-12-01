@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v21";
+  const PANEL_VERSION = "20261201-v22";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1248,7 +1248,9 @@
     const query = search.value.trim().toLowerCase();
     for (const server of servers) {
       const group = server.group || "默认";
-      if (query && ![server.name, serverAddress(server, findCredential), group].some((text) => text.toLowerCase().includes(query))) continue;
+      if (query && !server.name.toLowerCase().includes(query) &&
+          !group.toLowerCase().includes(query) &&
+          !serverAddress(server, findCredential).toLowerCase().includes(query)) continue;
       if (!groups.has(group)) groups.set(group, []);
       groups.get(group).push(server);
     }
@@ -1304,28 +1306,31 @@
     const canConnect = serviceAvailable && !!current && !activity;
     const canManage = serviceAvailable && !activity && !refreshBtn.disabled;
     renderCommandControls();
-    editBtn.disabled = !canManage || !current;
-    if (testConnBtn) testConnBtn.disabled = !canConnect;
-    addBtn.disabled = !canManage;
-    $("[data-creds]").disabled = !canManage;
+    if (editBtn.disabled !== (!canManage || !current)) editBtn.disabled = !canManage || !current;
+    if (testConnBtn && testConnBtn.disabled !== !canConnect) testConnBtn.disabled = !canConnect;
+    if (addBtn.disabled !== !canManage) addBtn.disabled = !canManage;
+    if ($("[data-creds]").disabled !== !canManage) $("[data-creds]").disabled = !canManage;
 
     const result = connectionResults.get(current?.name);
-    $("[data-host-key]").hidden = !result?.hostKeyChanged;
-    $("[data-update-key]").disabled = !canConnect;
+    if ($("[data-host-key]").hidden !== !result?.hostKeyChanged) $("[data-host-key]").hidden = !result?.hostKeyChanged;
+    if ($("[data-update-key]").disabled !== !canConnect) $("[data-update-key]").disabled = !canConnect;
     const offer = sessionCredentials.get(current?.name)?.offerSave && result?.state === "ok";
-    $("[data-credential-offer]").hidden = !offer;
-    saveCredentialBtn.disabled = useOnceBtn.disabled = !canManage;
+    if ($("[data-credential-offer]").hidden !== !offer) $("[data-credential-offer]").hidden = !offer;
+    if (saveCredentialBtn.disabled !== !canManage) saveCredentialBtn.disabled = !canManage;
+    if (useOnceBtn.disabled !== !canManage) useOnceBtn.disabled = !canManage;
     const status = $("[data-status]");
-    status.dataset.state = activity ? "" : result?.state || "";
-    status.textContent = activity || stateLabels[result?.state] || "";
+    const statusState = activity ? "" : result?.state || "";
+    const statusText = activity || stateLabels[result?.state] || "";
+    if (status.dataset.state !== statusState) status.dataset.state = statusState;
+    if (status.textContent !== statusText) status.textContent = statusText;
 
     const canBrowseFiles = serviceAvailable && !!current;
-    fileUploadBtn.disabled = !canBrowseFiles;
-    fileMkdirBtn.disabled = !canBrowseFiles;
-    fileSyncCwdBtn.disabled = !canBrowseFiles;
-    fileRefreshBtn.disabled = !canBrowseFiles || filesLoading;
-    fileUpBtn.disabled = !canBrowseFiles || filesLoading;
-    filePathInput.disabled = !canBrowseFiles;
+    if (fileUploadBtn.disabled !== !canBrowseFiles) fileUploadBtn.disabled = !canBrowseFiles;
+    if (fileMkdirBtn.disabled !== !canBrowseFiles) fileMkdirBtn.disabled = !canBrowseFiles;
+    if (fileSyncCwdBtn.disabled !== !canBrowseFiles) fileSyncCwdBtn.disabled = !canBrowseFiles;
+    if (fileRefreshBtn.disabled !== (!canBrowseFiles || filesLoading)) fileRefreshBtn.disabled = !canBrowseFiles || filesLoading;
+    if (fileUpBtn.disabled !== (!canBrowseFiles || filesLoading)) fileUpBtn.disabled = !canBrowseFiles || filesLoading;
+    if (filePathInput.disabled !== !canBrowseFiles) filePathInput.disabled = !canBrowseFiles;
     updateFilePageControls();
   }
 
@@ -1439,8 +1444,10 @@
 
   function updateFilePageControls() {
     const blocked = !current || !serviceAvailable || filesLoading;
-    filePrevBtn.disabled = blocked || filePage === 0;
-    fileNextBtn.disabled = blocked || (filePage + 1) * FILE_PAGE_SIZE >= filePageItems.length;
+    const previousDisabled = blocked || filePage === 0;
+    const nextDisabled = blocked || (filePage + 1) * FILE_PAGE_SIZE >= filePageItems.length;
+    if (filePrevBtn.disabled !== previousDisabled) filePrevBtn.disabled = previousDisabled;
+    if (fileNextBtn.disabled !== nextDisabled) fileNextBtn.disabled = nextDisabled;
   }
 
   function changeFilePage(delta) {

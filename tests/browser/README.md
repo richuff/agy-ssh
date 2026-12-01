@@ -9,6 +9,8 @@ From the repository root, with Node.js 22+ and `tar` available:
 ```sh
 npm install --prefix .cache/perf --no-save --package-lock=false playwright-core@1.65.1 @sparticuz/chromium@158.0.0
 node tests/browser/panel-performance.mjs
+# Or run every comparison, stopping on the first failure:
+npm run test:browser
 # Optional alternative baseline, which must implement the same panel functions:
 node tests/browser/panel-performance.mjs a55abfb
 ```
@@ -245,5 +247,21 @@ The complete-panel comparison uses 200 servers and 200 saved credentials, with e
 Initial and username-query list DOM hashes match exactly, and unchanged renders preserve the focused row in both versions. Additional matching DOM snapshots cover a replaced credential snapshot with a real username search event, an in-place username edit containing literal markup, and credential deletion/fallback. Real row selection sends the same connection-test server and displays the correct current address. Duplicate-ID precedence, session overrides and their removal are checked in the full panel. Fourteen Node regressions also cover lazy index construction, empty lists, stale-index prevention across object/ID edits, missing/empty usernames, IPv6/ports, strict ID matching (including NaN), prototype-like IDs and 50 deterministic varied snapshots compared with standalone address formatting.
 
 The lazy Map lives only within one synchronous `renderServers()` call. It keeps the first duplicate credential ID, is shared between filtering and row construction, and is skipped when no saved-credential lookup is needed. Current-server address formatting outside the list retains direct lookup. This changes lookup complexity for a large list from repeated linear scans towards O(credentials + servers), but still generates markup/scans servers each render and allocates an O(credentials) temporary Map when used. With few servers or matches near the start, Map construction can cost more than the former searches; no universal speedup is claimed. No API/cross-render credential cache, response change, wall-time, allocation/total-memory, CPU or production FPS measurement is introduced.
+
+### Consolidated closing review
+
+```sh
+node tests/browser/performance-wrapup.mjs
+# Default baseline is the PR28 merge:
+node tests/browser/performance-wrapup.mjs e85a33a
+# All 11 comparisons, including this one:
+npm run test:browser
+```
+
+This closing check compares the actual backend directory sorter and complete panel against the baseline. A 5,000-entry deterministic directory preserves exact ordering/record and rendered-page hashes, while replacing 52,186 options-bearing `localeCompare` calls with one explicitly constructed collator used for the same number of name comparisons. Seven warmed, uninstrumented Node sort timings are printed as diagnostics, not asserted. There is no claim that the baseline constructs zero internal ICU objects merely because the application explicitly constructs no collator.
+
+In Chromium, 100 unchanged full-control refreshes produce disabled-property assignments **1,500 → 0** and observed mutation records **500 → 0**, preserving input focus and text selection. For 200 servers, 100 name/group-matching searches each format addresses **40,000 → 20,000** times, with identical list HTML. Address-only filtering remains unchanged. Actual keyboard pagination and control snapshots across availability, activity, loading, host-key warnings and credential-save offers match. Sixteen new Node regressions cover six locale settings, stable natural-sort ties, empty/single lists, 256 control-state combinations, repeated pagination refreshes, correcting externally changed DOM state, nullable optional controls and all search fields.
+
+See [PERFORMANCE.md](../../PERFORMANCE.md) for the complete review/stopping point and boundaries. This closes the current source-level optimization round, not all theoretical optimization opportunities. The sort remains synchronous, full payloads/retention are unchanged, guards still read the current DOM, and neither mocked operation counts nor isolated local sort timings measure production frame rate or real SSH end-to-end performance.
 
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
