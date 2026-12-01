@@ -25,7 +25,7 @@ function harness(withNav = true) {
     document: { body, hidden: false, querySelector: () => nav, getElementById: () => item,
       addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: (name) => listeners.delete(name) },
     performMenuMount() { mounts++; if (nav) item ||= {}; return !!nav; }, panel: { open: false }, syncTerminalLogs() { syncs++; },
-    window: {}, cancelPendingUiFrames() {}, logPollTimer: null,
+    window: {}, cancelPendingUiFrames() {}, logPollTimer: null, panelDisposed: false, startLogPolling() {}, stopLogPolling() {},
     setTimeout(fn) { const id = timeoutId++; timeouts.set(id, fn); return id; }, clearTimeout: (id) => timeouts.delete(id),
     setInterval(fn) { const id = intervalId++; intervals.set(id, fn); return id; }, clearInterval: (id) => intervals.delete(id) });
   vm.runInContext(source.slice(start, end) + "this.observer=mo;this.mount=mountMenuItem;", ctx);
