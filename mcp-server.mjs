@@ -214,16 +214,17 @@ async function handleToolCall(name, args) {
     case "ssh_list_servers": {
       const res = await apiRequest("GET", "/api/servers");
       if (!res.ok) throw new Error(res.error || "获取服务器列表失败");
-      const list = (res.servers || []).map((s) => ({
-        name: s.name,
-        host: s.hostname || s.name,
-        user: s.user || (s.credentialId ? "已关联凭据" : "系统默认"),
-        port: s.port || 22,
-        authType: s.credentialId ? "credential" : (s.identityFile ? "key" : "default"),
-        group: s.group || "默认",
-        defaultDirectory: "~",
-      }));
-      return list;
+      return (res.servers || []).map((s) => {
+        const item = {
+          name: s.name,
+          host: s.hostname || s.name,
+          user: s.user || (s.credentialId ? "credential" : "default"),
+          authType: s.credentialId ? "credential" : (s.identityFile ? "key" : "default"),
+        };
+        if (s.port && s.port !== 22) item.port = s.port;
+        if (s.group && s.group !== "默认") item.group = s.group;
+        return item;
+      });
     }
 
     case "ssh_session_start": {
@@ -248,14 +249,7 @@ async function handleToolCall(name, args) {
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
-      return {
-        output: res.stdout || "",
-        stderr: res.stderr || "",
-        exitCode: res.code ?? 0,
-        cwd: res.cwd || "",
-        duration: res.ms || 0,
-        ok: res.ok,
-      };
+      return formatExecResult(res, "output");
     }
 
     case "ssh_session_list": {
@@ -287,14 +281,7 @@ async function handleToolCall(name, args) {
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
-      return {
-        stdout: res.stdout || "",
-        stderr: res.stderr || "",
-        exitCode: res.code ?? 0,
-        cwd: res.cwd || cwd || "",
-        duration: res.ms || 0,
-        ok: res.ok,
-      };
+      return formatExecResult(res, "stdout", cwd);
     }
 
     case "ssh_connection_status": {
@@ -359,13 +346,43 @@ async function handleToolCall(name, args) {
   }
 }
 
-// 格式化输出为 MCP 标准响应
+const MCP_MAX_OUTPUT_CHARS = Math.max(1000, Number(process.env.AGY_SSH_MCP_MAX_CHARS) || 6000);
+
+// 清洗 ANSI 控制符并限制 MCP 输出长度，避免大日志撑爆上下文
+function cleanMcpOutput(str, maxChars = MCP_MAX_OUTPUT_CHARS) {
+  if (!str) return "";
+  const cleaned = str
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "")
+    .replace(/^\n+|\n+$/g, "");
+  if (cleaned.length <= maxChars) return cleaned;
+  const head = Math.floor(maxChars * 0.4);
+  const tail = maxChars - head;
+  return `${cleaned.slice(0, head)}\n...[truncated ${cleaned.length - maxChars} chars]...\n${cleaned.slice(-tail)}`;
+}
+
+// 精简命令执行返回字段，省略空 stderr 与冗余元数据
+function formatExecResult(res, outKey = "stdout", fallbackCwd = "") {
+  const result = {};
+  const out = cleanMcpOutput(res.stdout || "");
+  const err = cleanMcpOutput(res.stderr || "");
+  if (out) result[outKey] = out;
+  if (err) result.stderr = err;
+  result.exitCode = res.code ?? 0;
+  const cwd = res.cwd || fallbackCwd;
+  if (cwd) result.cwd = cwd;
+  return result;
+}
+
+// 格式化输出为 MCP 标准响应（使用紧凑 JSON，减少缩进换行 Token）
 function formatResult(value) {
   if (typeof value === "string") {
     return { content: [{ type: "text", text: value }] };
   }
   return {
-    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(value) }],
   };
 }
 

@@ -5,29 +5,21 @@ description: Manage and execute commands on remote SSH servers using persistent 
 
 # SSH Manager (agy-ssh)
 
-The `agy-ssh` plugin provides SSH server management, long-lived persistent shell sessions, and MCP tool access directly within Antigravity.
+Provides SSH server management, persistent shell sessions, and `ssh-manager` MCP tools shared with the Antigravity sidebar UI.
 
-## Core Capabilities
+## Usage & Token-Saving Rules
 
-1. **Persistent Shell Sessions**:
-   - Sessions remain open indefinitely until Antigravity is restarted.
-   - Interactive shell context (`cwd`, exported environment variables, virtualenvs, command history) persists across commands and conversation turns.
-   - Built-in keepalive ping (15s) ensures connections do not drop during idle periods.
-   - Automatic reconnect if disconnected.
-
-2. **MCP Tool Integration**:
-   - The assistant can interact with SSH servers using the `ssh-manager` MCP tools.
-   - Available tools include:
-     - `ssh_list_servers`: List all configured SSH servers from `~/.agy-ssh/servers.json`.
-     - `ssh_session_start`: Start a new persistent interactive shell session on a server.
-     - `ssh_session_send`: Send a command to an existing session, maintaining persistent working directory and environment variables.
-     - `ssh_session_list`: List active persistent sessions with current directory, uptime, and idle time.
-     - `ssh_session_close`: Terminate an active session (or all sessions).
-     - `ssh_execute`: Execute a command (routes to the server's persistent session by default or one-shot).
-     - `ssh_health_check`: Get CPU, memory, disk, and uptime metrics.
-     - `ssh_connection_status`: Inspect or manage connection pools.
-     - `ssh_history`: View recent execution logs.
-     - `ssh_upload` / `ssh_download`: SFTP file transfers.
-
-3. **Unified Session Context**:
-   - Sessions are shared between the Web UI panel in the Antigravity sidebar and the conversation MCP tools.
+1. **When to use native `ssh` vs `agy-ssh`**: For 1–2 simple one-off commands with a known host/key, native `run_command` (`ssh host "cmd"`) uses slightly fewer tokens (avoids `call_mcp_tool` wrapper and initial `ssh_list_servers` round-trips). Use `agy-ssh` for 3+ stateful steps (`cwd`/env/virtualenv persistence), plugin-managed credentials, or sidebar UI session sharing.
+2. **Prefer `ssh_execute` directly**: It automatically creates and reuses a persistent session on the server (`cwd`, env vars, virtualenvs persist). Do NOT call `ssh_session_start` first unless you need multiple isolated sessions on the same server.
+3. **Batch commands**: Combine related read-only checks into a single `ssh_execute` call (e.g. `pwd && ls -la && tail -n 50 app.log`) and pipe large outputs (`| head -n 50`, `| tail -n 50`) to minimize round-trips and token usage.
+4. **Compact tool signatures** (use directly with `call_mcp_tool` without reading schema JSONs first):
+   - `ssh_list_servers`: `{}`
+   - `ssh_execute`: `{ server, command, cwd?, timeout? }`
+   - `ssh_session_start`: `{ server, name? }`
+   - `ssh_session_send`: `{ session, command, timeout? }`
+   - `ssh_session_list`: `{ server? }`
+   - `ssh_session_close`: `{ session }` (`"all"` closes all)
+   - `ssh_upload` / `ssh_download`: `{ server, localPath, remotePath }`
+   - `ssh_health_check`: `{ server, detailed? }`
+   - `ssh_connection_status`: `{ action: "status"|"reconnect"|"disconnect"|"cleanup", server? }`
+   - `ssh_history`: `{ limit?, server?, search?, success? }`
