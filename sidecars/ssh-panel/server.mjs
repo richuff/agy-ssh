@@ -470,14 +470,17 @@ class PersistentSession {
             this.state = "connected";
             this.lastActiveAt = Date.now();
             stream.on("data", (d) => {
+              if (myGen !== this.connectGen || this.stream !== stream) return;
               this.stdoutBuf = appendBounded(this.stdoutBuf, d.toString("utf8"));
               this.checkCompletion();
             });
             stream.stderr.on("data", (d) => {
+              if (myGen !== this.connectGen || this.stream !== stream) return;
               this.stderrBuf = appendBounded(this.stderrBuf, d.toString("utf8"));
               this.checkCompletion();
             });
             stream.on("close", () => {
+              if (myGen !== this.connectGen || this.stream !== stream) return;
               this.stream = null;
               if (this.state !== "closed") this.state = "disconnected";
             });
@@ -510,6 +513,7 @@ class PersistentSession {
       });
 
       conn.on("error", (err) => {
+        if (myGen !== this.connectGen || (this.client && this.client !== conn)) return;
         if (!settled) {
           if (this.state !== "closed") this.state = "error";
           failConnect(err);
@@ -519,6 +523,7 @@ class PersistentSession {
       });
 
       conn.on("close", () => {
+        if (myGen !== this.connectGen || (this.client && this.client !== conn)) return;
         this.client = null;
         this.stream = null;
         if (!settled) {
