@@ -307,6 +307,17 @@ function matchKnownHostPattern(patternField, host, port = 22, allowPatterns = fa
   return matched;
 }
 
+// Remove only the requested endpoint, preserving other aliases and key/comment text.
+// Marked records (especially @revoked) are policy, not resettable TOFU pins.
+function removeKnownHostEndpoint(line, host, port) {
+  const fields = line.match(/^(\s*)(\S+)(\s+)(.*)$/);
+  if (!fields || fields[2].startsWith("#") || fields[2].startsWith("@")) return line;
+  const entries = fields[2].split(",");
+  const kept = entries.filter((entry) => !matchKnownHostPattern(entry, host, port));
+  if (kept.length === entries.length) return line;
+  return kept.length ? fields[1] + kept.join(",") + fields[3] + fields[4] : null;
+}
+
 function createHostVerifier(host, port = 22) {
   const pNum = Number(port) || 22;
   const hostId = `${host}:${pNum}`;
@@ -991,8 +1002,29 @@ class SessionManager {
     return count;
   }
 
+  async closeByCredential(credentialId) {
+    const servers = new Set(ensureServers()
+      .filter((s) => s.credentialId === credentialId).map((s) => s.name));
+    for (const s of [...this.sessions.values(), ...this.inFlight]) {
+      if (s.cred?.id === credentialId) servers.add(s.server);
+    }
+    for (const serverName of servers) await this.closeByServer(serverName);
+  }
+
   renameServer(oldName, newServerConfig) {
     const newName = newServerConfig.name;
+    if (oldName !== newName) {
+      // In-flight connects still carry the old server identity. Cancel them rather
+      // than registering stale names after the configuration has been renamed.
+      this.bumpServerEpoch(oldName);
+      for (const s of this.inFlight) {
+        if (s.server !== oldName) continue;
+        try { s.close(); } catch (_) {}
+        if (this.aliases.get(s.alias?.toLowerCase()) === s.id) {
+          this.aliases.delete(s.alias.toLowerCase());
+        }
+      }
+    }
     for (const s of this.sessions.values()) {
       if (s.server === oldName) {
         s.server = newName;
@@ -1272,9 +1304,89 @@ async function resolveRemotePath(sftp, session, inputPath) {
   }
   if (p.startsWith("~/")) {
     const home = await sftpRealpath(sftp, ".");
-    p = path.posix.join(home, p.slice(2));
+    p = home.replace(/\/+$/, "") + "/" + p.slice(2);
   }
   return p;
+}
+
+function sftpRealpathStrict(sftp, targetPath) {
+  return new Promise((resolve, reject) => {
+    sftp.realpath(targetPath, (err, absPath) => {
+      if (err) return reject(err);
+      if (!absPath || !absPath.startsWith("/")) return reject(new Error("远程路径解析失败"));
+      resolve(absPath);
+    });
+  });
+}
+
+async function resolveDeletionTarget(sftp, session, inputPath) {
+  const expanded = (await resolveRemotePath(sftp, session, inputPath)).replace(/\/+$/, "");
+  const slash = expanded.lastIndexOf("/");
+  const name = expanded.slice(slash + 1);
+  if (!name || name === "." || name === "..") {
+    throw Object.assign(new Error("禁止删除根目录或以 . / .. 结尾的路径"), { statusCode: 400 });
+  }
+  const parent = slash < 0 ? "." : (expanded.slice(0, slash) || "/");
+  // Let the remote filesystem resolve parent symlinks and '..' in order. Do not
+  // realpath the leaf: unlink must remove a symlink itself, not its destination.
+  const realParent = await sftpRealpathStrict(sftp, parent);
+  return realParent.replace(/\/+$/, "") + "/" + name;
+}
+
+function readSftpFileBounded(sftp, remotePath, maxBytes, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    let settled = false, handle = null, total = 0;
+    const chunks = [];
+    const closeHandle = (h) => { try { sftp.close(h, () => {}); } catch (_) {} };
+    const finish = (err, data) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (handle) { closeHandle(handle); handle = null; }
+      chunks.length = 0;
+      if (err) reject(err); else resolve(data);
+    };
+    const tooLarge = () => Object.assign(new Error("文件超过在线下载限制 (10MB)"), { statusCode: 413 });
+    const timer = setTimeout(() => finish(Object.assign(new Error(`在线下载超时 (${Math.ceil(timeoutMs / 1000)}s)`), { statusCode: 504 })), timeoutMs);
+    const readNext = () => {
+      if (settled) return;
+      // At the limit, read only one extra byte to distinguish EOF from overflow.
+      const buffer = Buffer.alloc(Math.min(65536, maxBytes - total + 1));
+      try {
+        sftp.read(handle, buffer, 0, buffer.length, total, (err, bytesRead) => {
+          if (settled) return;
+          if (err) return finish(err);
+          if (!Number.isInteger(bytesRead) || bytesRead < 0 || bytesRead > buffer.length) {
+            return finish(new Error("SFTP 返回无效的读取长度"));
+          }
+          if (bytesRead === 0) return finish(null, Buffer.concat(chunks, total));
+          if (total + bytesRead > maxBytes) return finish(tooLarge());
+          // A short read must not retain the entire 64KiB request buffer.
+          chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+          total += bytesRead;
+          readNext();
+        });
+      } catch (err) { finish(err); }
+    };
+    try {
+      sftp.open(remotePath, "r", (err, opened) => {
+        if (settled) { if (opened) closeHandle(opened); return; }
+        if (err) return finish(err);
+        handle = opened;
+        try {
+          sftp.fstat(handle, (statErr, stats) => {
+            if (settled) return;
+            if (statErr) return finish(statErr);
+            const isFile = typeof stats.isFile === "function"
+              ? stats.isFile() : ((stats.mode & 0o170000) === 0o100000);
+            if (!isFile) return finish(Object.assign(new Error("仅支持下载普通文件"), { statusCode: 400 }));
+            if (stats.size > maxBytes) return finish(tooLarge());
+            readNext();
+          });
+        } catch (err) { finish(err); }
+      });
+    } catch (err) { finish(err); }
+  });
 }
 
 function sortFileItems(items) {
@@ -1328,7 +1440,11 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
     }
     return { ok: true, path: absPath, items: sortFileItems(items) };
   } catch (sftpErr) {
-    // Fallback to quiet shell execution if SFTP subsystem fails
+    // Security/validation failures and explicit session requests must not downgrade.
+    if (sftpErr?.noFallback || (sftpErr?.statusCode >= 400 && sftpErr.statusCode < 500) || b.session || b.sessionId) {
+      throw sftpErr;
+    }
+    // Fallback to quiet shell execution only for ordinary subsystem failures.
     const { credential: cred, error } = connectionCredential(srv, b);
     if (error) throw new Error(error);
     const activeId = sessionManager.serverDefaults.get(serverName);
@@ -1556,18 +1672,22 @@ const server = http.createServer(async (req, res) => {
       const list = loadCreds();
       const id = String(b.id || Date.now().toString(36));
       const i = list.findIndex((x) => x.id === id);
+      const prev = list[i];
       const c = {
         id,
         name: String(b.name || ""),
-        username: String(b.username || ""),
+        username: b.username === undefined ? prev?.username || "" : String(b.username || ""),
         password: b.password === undefined
           ? list[i]?.password || ""
           : b.password ? encrypt(String(b.password)) : "",
-        identityFile: String(b.identityFile || ""),
+        identityFile: b.identityFile === undefined ? prev?.identityFile || "" : String(b.identityFile || ""),
       };
       if (!c.name) return json(res, { ok: false, error: "缺少角色名称" }, 400);
       if (i >= 0) list[i] = c; else list.push(c);
       saveCreds(list);
+      if (prev && (prev.username !== c.username || prev.password !== c.password || prev.identityFile !== c.identityFile)) {
+        await sessionManager.closeByCredential(id);
+      }
       audit({ action: "credential-save", name: c.name });
       return json(res, { ok: true, credentials: list.map((x) => ({ id: x.id, name: x.name, username: x.username, hasPassword: !!x.password })) });
     }
@@ -1588,6 +1708,7 @@ const server = http.createServer(async (req, res) => {
       const id = String(b.id || "");
       const list = loadCreds().filter((x) => x.id !== id);
       saveCreds(list);
+      await sessionManager.closeByCredential(id);
       audit({ action: "credential-delete", id });
       return json(res, { ok: true, credentials: list.map((x) => ({ id: x.id, name: x.name })) });
     }
@@ -1995,7 +2116,7 @@ const server = http.createServer(async (req, res) => {
         const result = await listRemoteFiles(srvName, remotePath, b);
         return json(res, result);
       } catch (err) {
-        return json(res, { ok: false, error: err.message || String(err) }, 500);
+        return json(res, { ok: false, error: err.message || String(err) }, err.statusCode || 500);
       }
     }
 
@@ -2089,28 +2210,28 @@ const server = http.createServer(async (req, res) => {
         return json(res, { ok: false, error: "禁止删除根目录、主目录或当前目录本身" }, 400);
       }
       const PROTECTED_DIRS = new Set(["/", "/home", "/root", "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/opt", "/boot", "/dev", "/proc", "/sys"]);
+      let sftp;
       try {
-        const { session, sftp } = await getSftpContext(srvName, b);
-        const homeDir = path.posix.normalize(await sftpRealpath(sftp, ".").catch(() => ""));
-        const resolvedTarget = path.posix.normalize(await resolveRemotePath(sftp, session, targetPath));
+        const context = await getSftpContext(srvName, b);
+        sftp = context.sftp;
+        const homeDir = await sftpRealpathStrict(sftp, ".");
+        const resolvedTarget = await resolveDeletionTarget(sftp, context.session, targetPath);
         if (PROTECTED_DIRS.has(resolvedTarget) || (homeDir && resolvedTarget === homeDir)) {
-          try { sftp.end(); } catch {}
           return json(res, { ok: false, error: `禁止删除受保护目录: ${resolvedTarget}` }, 400);
         }
 
         let isDirTarget = false;
         await new Promise((resolve, reject) => {
           sftp.lstat(resolvedTarget, (statErr, stats) => {
-            if (statErr) {
-              try { sftp.end(); } catch {}
-              return reject(statErr);
-            }
+            if (statErr) return reject(statErr);
             isDirTarget = typeof stats.isDirectory === "function"
               ? stats.isDirectory()
               : ((stats.mode & 0o170000) === 0o040000);
+            if (targetPath.endsWith("/") && !isDirTarget) {
+              return reject(Object.assign(new Error("以 / 结尾的删除路径必须是实际目录"), { statusCode: 400 }));
+            }
             const fn = isDirTarget ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
             fn(resolvedTarget, (delErr) => {
-              try { sftp.end(); } catch {}
               if (delErr) {
                 if (isDirTarget) return reject(Object.assign(new Error("目录非空或无权删除（当前仅支持删除文件或空目录）"), { statusCode: 400 }));
                 reject(delErr);
@@ -2123,6 +2244,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, { ok: true, path: resolvedTarget });
       } catch (err) {
         return json(res, { ok: false, error: err.message || String(err) }, err.statusCode || 500);
+      } finally {
+        try { sftp?.end(); } catch (_) {}
       }
     }
 
@@ -2134,35 +2257,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
       }
       const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024; // 10MB safety cap (supports >=5MB required)
+      let sftp;
       try {
-        const { session, sftp } = await getSftpContext(srvName, b);
-        const resolvedTarget = await resolveRemotePath(sftp, session, targetPath);
+        const context = await getSftpContext(srvName, b);
+        sftp = context.sftp;
+        const resolvedTarget = await resolveRemotePath(sftp, context.session, targetPath);
         const filename = path.posix.basename(resolvedTarget);
 
-        const dataBuf = await new Promise((resolve, reject) => {
-          sftp.stat(resolvedTarget, (statErr, stats) => {
-            if (statErr) {
-              try { sftp.end(); } catch {}
-              return reject(statErr);
-            }
-            const isDir = typeof stats.isDirectory === "function"
-              ? stats.isDirectory()
-              : ((stats.mode & 0o170000) === 0o040000);
-            if (isDir) {
-              try { sftp.end(); } catch {}
-              return reject(new Error("无法直接下载目录"));
-            }
-            if (stats.size > MAX_DOWNLOAD_BYTES) {
-              try { sftp.end(); } catch {}
-              return reject(new Error(`文件过大 (${Math.round(stats.size / 1024 / 1024)}MB)，超过在线下载限制 (10MB)`));
-            }
-            sftp.readFile(resolvedTarget, (readErr, buf) => {
-              try { sftp.end(); } catch {}
-              if (readErr) reject(readErr);
-              else resolve(buf);
-            });
-          });
-        });
+        const dataBuf = await readSftpFileBounded(sftp, resolvedTarget, MAX_DOWNLOAD_BYTES);
 
         audit({ action: "files-download", server: srvName, path: resolvedTarget, size: dataBuf.length, ok: true });
         return json(res, {
@@ -2173,7 +2275,9 @@ const server = http.createServer(async (req, res) => {
           contentBase64: dataBuf.toString("base64"),
         });
       } catch (err) {
-        return json(res, { ok: false, error: err.message || String(err) }, 500);
+        return json(res, { ok: false, error: err.message || String(err) }, err.statusCode || 500);
+      } finally {
+        try { sftp?.end(); } catch (_) {}
       }
     }
 
@@ -2238,13 +2342,12 @@ const server = http.createServer(async (req, res) => {
       let removedSys = 0;
       if (existsSync(kh)) {
         const lines = readFileSync(kh, "utf8").split(/\r?\n/);
-        const kept = lines.filter((l) => {
-          const t = l.trim();
-          if (!t || t.startsWith("#")) return true;
-          const firstField = t.split(/\s+/)[0] || "";
-          return !matchKnownHostPattern(firstField, host, port);
-        });
-        removedSys = lines.length - kept.length;
+        const kept = [];
+        for (const line of lines) {
+          const updated = removeKnownHostEndpoint(line, host, port);
+          if (updated !== line) removedSys++;
+          if (updated !== null) kept.push(updated);
+        }
         if (removedSys > 0) {
           writeFileSync(kh + ".agy-ssh.bak", lines.join("\n"));
           writeFileSync(kh, kept.join("\n"));

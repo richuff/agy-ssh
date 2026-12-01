@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import path from "node:path";
 import os from "node:os";
-import { readFileSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, existsSync, lstat, unlink, rmdir } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, existsSync, lstat, unlink, rmdir, realpath } from "node:fs";
 import { EventEmitter } from "node:events";
 import { spawn, spawnSync } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
@@ -244,7 +244,7 @@ test("MCP accepts fragmented headers, multibyte bodies, and mixed newline messag
 for (const target of ["file", "directory", "missing", "regular-file", "regular-directory"]) {
   const isLink = !target.startsWith("regular-");
   test(`file deletion handles ${isLink ? "symlink to " : ""}${target} without deleting link targets`,
-    { skip: isLink && process.platform === "win32" }, async (t) => {
+    { skip: process.platform === "win32" }, async (t) => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "agy-delete-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const destination = path.join(dir, "destination");
@@ -256,6 +256,7 @@ for (const target of ["file", "directory", "missing", "regular-file", "regular-d
     // Use actual local filesystem semantics behind the SFTP method interface.
     const sftp = {
       end() {},
+      realpath(remote, cb) { realpath.native(remote === "." ? dir : remote, cb); },
       lstat(remote, cb) { calls.push("lstat"); lstat(remote, cb); },
       stat() { assert.fail("stat follows the symlink"); },
       unlink(remote, cb) { calls.push("unlink"); unlink(remote, cb); },
@@ -267,7 +268,9 @@ for (const target of ["file", "directory", "missing", "regular-file", "regular-d
       sftpRealpath: async () => dir, resolveRemotePath: async () => selected,
       audit() {}, json: (_res, body, status = 200) => ({ status, body }),
     });
-    vm.runInContext("this.route = async function(req,res,p,method) {"
+    vm.runInContext(section("function sftpRealpathStrict(", "async function resolveDeletionTarget(")
+      + section("async function resolveDeletionTarget(", "function readSftpFileBounded(")
+      + "this.route = async function(req,res,p,method) {"
       + section('    if (p === "/api/files/delete"', '    if ((p === "/api/files/read"') + "}", ctx);
     const result = await ctx.route({}, {}, "/api/files/delete", "POST");
     assert.equal(result.status, 200);
