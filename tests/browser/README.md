@@ -226,4 +226,24 @@ Twelve Node regressions additionally cover a multi-entry tail, a cursor older th
 
 The optimization relies on the existing invariant that appends assign increasing sequence numbers and retention only removes entries from the front; it introduces no extra per-server index/cache. A valid cursor inspects at most the unread entries plus one already-read boundary (or the entire list if all entries are unread), and copies only the matching tail. Full/legacy queries and reset payloads keep their existing semantics. This is **not** a reduction in API requests, JSON payload, serialization work, or a measurement of wall time, backend CPU, memory, real remote SSH/Antigravity behavior or FPS.
 
+### Render-scoped credential lookup index
+
+```sh
+node tests/browser/panel-credential-index.mjs
+# Default baseline is the PR27 merge:
+node tests/browser/panel-credential-index.mjs 496913f
+```
+
+The complete-panel comparison uses 200 servers and 200 saved credentials, with each server referencing the credential at the corresponding position. Read-only credential-ID getters count lookup work, and both versions execute the same renders with the same fixture:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| 100 list renders, no query: credential-ID reads | 2,010,000 | 20,000 |
+| 100 list renders with a username query matching all rows: credential-ID reads | 4,020,000 | 20,000 |
+| One render where all servers have session username overrides: credential-ID reads | 0 | 0 |
+
+Initial and username-query list DOM hashes match exactly, and unchanged renders preserve the focused row in both versions. Additional matching DOM snapshots cover a replaced credential snapshot with a real username search event, an in-place username edit containing literal markup, and credential deletion/fallback. Real row selection sends the same connection-test server and displays the correct current address. Duplicate-ID precedence, session overrides and their removal are checked in the full panel. Fourteen Node regressions also cover lazy index construction, empty lists, stale-index prevention across object/ID edits, missing/empty usernames, IPv6/ports, strict ID matching (including NaN), prototype-like IDs and 50 deterministic varied snapshots compared with standalone address formatting.
+
+The lazy Map lives only within one synchronous `renderServers()` call. It keeps the first duplicate credential ID, is shared between filtering and row construction, and is skipped when no saved-credential lookup is needed. Current-server address formatting outside the list retains direct lookup. This changes lookup complexity for a large list from repeated linear scans towards O(credentials + servers), but still generates markup/scans servers each render and allocates an O(credentials) temporary Map when used. With few servers or matches near the start, Map construction can cost more than the former searches; no universal speedup is claimed. No API/cross-render credential cache, response change, wall-time, allocation/total-memory, CPU or production FPS measurement is introduced.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
