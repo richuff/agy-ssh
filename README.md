@@ -15,6 +15,7 @@ All data is processed strictly locally; the internal API listens exclusively on 
   - **Full state retention**: continuous commands retain working directory (`cd /path`), exported environment variables (`export KEY=val`), activated Python virtual environments (`source venv/bin/activate`), and custom shell aliases.
   - Built-in 15-second SSH2 keepalive ping prevents idle dropouts from firewalls or remote hosts.
   - Automatic reconnection ensures sessions are available on-demand.
+  - Shell file descriptors **8 and 9 are reserved** for command completion markers. Redirecting stdout/stderr is supported; closing or reassigning the reserved descriptors can cause a command timeout and connection reset. Output from background jobs is not isolated between commands.
 
 - **Unified Session Pool & Realtime Execution Mirroring**:
   - The sidebar Web UI terminal and AI chat agents (via MCP) **share the same connection and session pool**.

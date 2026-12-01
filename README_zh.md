@@ -15,6 +15,7 @@ Google Antigravity 页面内嵌的 SSH 服务器管理与持久化交互终端�
   - **完整的上下文状态继承**：跨轮次执行 `cd /path`、`export VAR=...`、激活 Python 虚拟环境（`source venv/bin/activate`）、自定义 shell 别名等，后续命令持续有效。
   - 内置每 15 秒心跳保活（SSH2 keepalive ping），免遭网络波动或中间网关空闲切断。
   - 支持断线自动重连，保障远程终端随时可用。
+  - Shell 文件描述符 **8、9 为命令完成标记保留**。支持重定向 stdout/stderr；关闭或改写保留描述符可能导致命令超时并重置连接。后台任务输出不保证跨命令隔离。
 
 - **统一会话池与实时执行同步（Realtime Mirroring）**：
   - 侧边栏 Web 终端与 AI 智能体（通过 MCP）**共享同一个连接与会话池**。
