@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v20";
+  const PANEL_VERSION = "20261201-v21";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1164,11 +1164,11 @@
     filesResizer.addEventListener("pointercancel", onUp);
   });
 
-  function serverAddress(server) {
+  function serverAddress(server, findCredential = (id) => credentials.find((credential) => credential.id === id)) {
     const hostname = server.hostname || server.name;
     const host = hostname.includes(":") && !hostname.startsWith("[") ? "[" + hostname + "]" : hostname;
     const username = sessionCredentials.get(server.name)?.username ||
-      credentials.find(({ id }) => id === server.credentialId)?.username || server.user;
+      findCredential(server.credentialId)?.username || server.user;
     return (username ? username + "@" : "") + host + ":" + (server.port || 22);
   }
 
@@ -1229,11 +1229,26 @@
       return;
     }
 
+    // This index lives for one render only: changed credential snapshots (or
+    // edited objects) are immediately visible, without cache invalidation state.
+    let credentialsById = null;
+    const findCredential = (id) => {
+      if (id !== id) return undefined; // Preserve Array.find's strict equality for NaN.
+      if (credentialsById === null) {
+        credentialsById = new Map();
+        for (const credential of credentials) {
+          const credentialId = credential.id;
+          // Array.find picks the first duplicate ID, not the last.
+          if (!credentialsById.has(credentialId)) credentialsById.set(credentialId, credential);
+        }
+      }
+      return credentialsById.get(id);
+    };
     const groups = new Map();
     const query = search.value.trim().toLowerCase();
     for (const server of servers) {
       const group = server.group || "默认";
-      if (query && ![server.name, serverAddress(server), group].some((text) => text.toLowerCase().includes(query))) continue;
+      if (query && ![server.name, serverAddress(server, findCredential), group].some((text) => text.toLowerCase().includes(query))) continue;
       if (!groups.has(group)) groups.set(group, []);
       groups.get(group).push(server);
     }
@@ -1246,7 +1261,7 @@
       const heading = groups.size === 1 && group === "默认"
         ? "" : `<p class="as-group">${esc(group)}</p>`;
       return heading + list.map((server) => {
-        const address = esc(serverAddress(server));
+        const address = esc(serverAddress(server, findCredential));
         return `<button class="as-server" type="button" data-name="${esc(server.name)}" aria-pressed="false">
           <span class="as-server-state" role="img"></span>
           <span>
