@@ -48,39 +48,57 @@ function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
   const { port, token } = getApiConfig();
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;
+    let settled = false;
+    let response;
+    let timer;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(value);
+    };
     const req = http.request({
-      hostname: "127.0.0.1",
-      port,
-      path: pathname,
-      method,
+      hostname: "127.0.0.1", port, path: pathname, method,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         ...(token ? { "X-Agy-Ssh-Token": token } : {}),
         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {}),
       },
-      timeout: timeoutMs,
     }, (res) => {
+      response = res;
       let data = "";
-      res.on("data", (chunk) => (data += chunk));
-      res.on("end", () => {
-        try {
-          const parsed = JSON.parse(data || "{}");
-          resolve(parsed);
-        } catch (e) {
-          resolve({ ok: false, error: data || `HTTP ${res.statusCode}` });
+      let bytes = 0;
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        if (settled) return;
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > 32 * 1024 * 1024) {
+          finish(new Error("agy-ssh 后端响应超过 32 MiB 限制"));
+          res.destroy();
+          req.destroy();
+          return;
         }
+        data += chunk;
+      });
+      res.on("end", () => {
+        let parsed;
+        try { parsed = JSON.parse(data || "{}"); }
+        catch { parsed = { ok: false, error: data || `HTTP ${res.statusCode}` }; }
+        finish(null, parsed);
+      });
+      res.on("error", (err) => finish(new Error(`agy-ssh 后端响应失败: ${err.message}`)));
+      res.on("aborted", () => finish(new Error("agy-ssh 后端响应中途断开")));
+      res.on("close", () => {
+        if (!res.complete) finish(new Error("agy-ssh 后端响应未完成"));
       });
     });
-
-    req.on("error", (err) => {
-      reject(new Error(`无法连接 agy-ssh 后端服务 (127.0.0.1:${port}): ${err.message}`));
-    });
-
-    req.on("timeout", () => {
+    req.on("error", (err) => finish(new Error(`无法连接 agy-ssh 后端服务 (127.0.0.1:${port}): ${err.message}`)));
+    timer = setTimeout(() => {
+      finish(new Error("请求 agy-ssh 后端服务超时（远端命令可能仍在执行）"));
+      response?.destroy();
       req.destroy();
-      reject(new Error("请求 agy-ssh 后端服务超时（远端命令可能仍在执行）"));
-    });
-
+    }, timeoutMs);
     if (payload) req.write(payload);
     req.end();
   });
