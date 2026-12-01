@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v9";
+  const PANEL_VERSION = "20261201-v10";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -942,7 +942,7 @@
 
   let servers = [], credentials = [], current = null;
   let serviceAvailable = false, activity = "", saveDialog = null;
-  let logPollTimer = null, lastSyncServer = null, lastSyncTimestamp = 0;
+  let logPollTimer = null, lastSyncServer = null, lastSyncCursor = null;
   const renderedLogIds = new Set();
   let currentServerUser = "user", currentServerHost = "host", currentServerCwd = "~";
   let currentFileDir = "~", fileItems = [], filesLoading = false, lastFileServer = null;
@@ -1707,18 +1707,22 @@
     const serverChanged = lastSyncServer !== name;
     if (serverChanged || forceFull) {
       lastSyncServer = name;
-      lastSyncTimestamp = 0;
+      lastSyncCursor = null;
       renderedLogIds.clear();
       out.replaceChildren();
     }
 
     try {
-      const url = lastSyncTimestamp > 0
-        ? `/api/terminal/logs?server=${encodeURIComponent(name)}&since=${lastSyncTimestamp}`
+      const url = lastSyncCursor
+        ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}`;
       const res = await api(url);
       if (!res.ok || current?.name !== name || generation !== logRequestGeneration) return;
 
+      if (res.reset) {
+        renderedLogIds.clear();
+        out.replaceChildren();
+      }
       updateInputPrompt(res.user, res.host, res.cwd);
 
       const logs = res.logs || [];
@@ -1732,9 +1736,6 @@
 
         let added = false;
         for (const logItem of logs) {
-          if (logItem.timestamp > lastSyncTimestamp) {
-            lastSyncTimestamp = logItem.timestamp;
-          }
           if (!renderedLogIds.has(logItem.id)) {
             renderedLogIds.add(logItem.id);
             out.appendChild(renderLogEntry(logItem));
@@ -1748,8 +1749,31 @@
           }
         }
       }
+      // Commit the cursor only after processing the whole page, including empty
+      // pages. If talking to an older backend, full polls still deduplicate IDs.
+      lastSyncCursor = typeof res.cursor === "string" ? res.cursor : null;
     } catch (e) {
       // A failed poll must not block later polls.
+    } finally {
+      if (logRequestInFlight?.generation === generation) logRequestInFlight = null;
+    }
+  }
+
+  async function clearTerminalLogs() {
+    const name = current?.name;
+    const generation = ++logRequestGeneration;
+    logRequestInFlight = name ? { name, generation } : null;
+    lastSyncCursor = null;
+    renderedLogIds.clear();
+    out.replaceChildren();
+    if (!name) return;
+    try {
+      const res = await api(`/api/terminal/logs?server=${encodeURIComponent(name)}`, { method: "DELETE" });
+      if (current?.name === name && generation === logRequestGeneration && res.ok) {
+        lastSyncCursor = typeof res.cursor === "string" ? res.cursor : null;
+      }
+    } catch (e) {
+      // Leave the cursor unset so a later poll can recover from a failed clear.
     } finally {
       if (logRequestInFlight?.generation === generation) logRequestInFlight = null;
     }
@@ -2300,16 +2324,7 @@
   });
   const clearTermBtn = $("[data-clear-term]");
   if (clearTermBtn) {
-    clearTermBtn.addEventListener("click", async () => {
-      out.replaceChildren();
-      renderedLogIds.clear();
-      lastSyncTimestamp = Date.now();
-      if (current?.name) {
-        try {
-          await api(`/api/terminal/logs?server=${encodeURIComponent(current.name)}`, { method: "DELETE" });
-        } catch (e) {}
-      }
-    });
+    clearTermBtn.addEventListener("click", () => { void clearTerminalLogs(); });
   }
   const termLimitBtn = $("[data-term-limit]");
   if (termLimitBtn) {
