@@ -29,7 +29,7 @@ function getApiPort() {
 }
 
 // HTTP 请求封装
-function apiRequest(method, pathname, body = null) {
+function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
   const port = getApiPort();
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;
@@ -42,7 +42,7 @@ function apiRequest(method, pathname, body = null) {
         "Content-Type": "application/json; charset=utf-8",
         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {}),
       },
-      timeout: 305000,
+      timeout: timeoutMs,
     }, (res) => {
       let data = "";
       res.on("data", (chunk) => (data += chunk));
@@ -310,13 +310,15 @@ async function handleToolCall(name, args) {
       const { server: serverName, commands, timeout, stopOnError, maxOutputChars } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!Array.isArray(commands) || commands.length === 0) throw new Error("缺少必需参数: commands");
+      const perCmdTimeout = Number(timeout) || 30000;
+      const batchHttpTimeout = Math.max(305000, commands.length * perCmdTimeout + 15000);
       const res = await apiRequest("POST", "/api/exec/batch", {
         server: serverName,
         commands,
-        timeout: timeout || 30000,
+        timeout: perCmdTimeout,
         stopOnError: !!stopOnError,
         source: "mcp",
-      });
+      }, batchHttpTimeout);
       if (!res.ok) throw new Error(res.error || "批量命令执行失败");
       const limit = clampMaxChars(maxOutputChars);
       return {
@@ -523,13 +525,32 @@ async function handleMessage(msg) {
 }
 
 function sendResponse(id, result) {
-  const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
-  process.stdout.write(payload + "\n");
+  try {
+    const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
+    process.stdout.write(payload + "\n");
+  } catch (_) {}
 }
 
 function sendError(id, code, message) {
-  const payload = JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
-  process.stdout.write(payload + "\n");
+  try {
+    const payload = JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+    process.stdout.write(payload + "\n");
+  } catch (_) {}
+}
+
+function dispatchMessage(raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch (e) {
+    sendError(null, -32700, "Parse error: " + e.message);
+    return;
+  }
+  handleMessage(msg).catch((err) => {
+    if (msg && msg.id !== undefined) {
+      sendError(msg.id, -32603, err?.message || "Internal error");
+    }
+  });
 }
 
 // 标准输入行缓冲流解析
@@ -547,6 +568,7 @@ process.stdin.on("data", (chunk) => {
       const match = inputBuffer.slice(0, headerEnd).match(/Content-Length:\s*(\d+)/i);
       if (!match) {
         inputBuffer = inputBuffer.slice(headerEnd + 4);
+        sendError(null, -32700, "Invalid Content-Length header");
         continue;
       }
       const len = parseInt(match[1], 10);
@@ -554,21 +576,13 @@ process.stdin.on("data", (chunk) => {
       if (inputBuffer.length < totalLen) break;
       const body = inputBuffer.slice(headerEnd + 4, totalLen);
       inputBuffer = inputBuffer.slice(totalLen);
-      try {
-        const msg = JSON.parse(body);
-        handleMessage(msg);
-      } catch (e) {}
+      dispatchMessage(body);
     } else {
       const newlineIndex = inputBuffer.indexOf("\n");
       if (newlineIndex === -1) break;
       const line = inputBuffer.slice(0, newlineIndex).trim();
       inputBuffer = inputBuffer.slice(newlineIndex + 1);
-      if (line) {
-        try {
-          const msg = JSON.parse(line);
-          handleMessage(msg);
-        } catch (e) {}
-      }
+      if (line) dispatchMessage(line);
     }
   }
 });
