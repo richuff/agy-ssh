@@ -448,7 +448,7 @@ function formatExecResult(res, { verbose = false, maxOutputChars, fallbackCwd = 
   const result = {};
   const out = cleanMcpOutput(res.stdout || "", limit);
   const err = cleanMcpOutput(res.stderr || "", limit);
-  const code = res.code ?? 0;
+  const code = res.code ?? (res.ok === false ? -1 : 0);
   if (out) result.stdout = out;
   if (err && (code !== 0 || verbose || !out)) result.stderr = err;
   result.exitCode = code;
