@@ -74,31 +74,7 @@ function apiRequest(method, pathname, body = null) {
 let cachedTools = null;
 function getToolDefinitions() {
   if (cachedTools && cachedTools.length > 0) return cachedTools;
-  const schemaDir = path.join(os.homedir(), ".gemini", "antigravity", "mcp", "ssh-manager");
-  const tools = [];
-
-  if (fs.existsSync(schemaDir)) {
-    try {
-      const files = fs.readdirSync(schemaDir);
-      for (const f of files) {
-        if (!f.endsWith(".json")) continue;
-        try {
-          const raw = JSON.parse(fs.readFileSync(path.join(schemaDir, f), "utf8"));
-          if (raw.name && raw.parameters) {
-            tools.push({
-              name: raw.name,
-              description: raw.description || "",
-              inputSchema: raw.parameters,
-            });
-          }
-        } catch (e) {}
-      }
-    } catch (e) {}
-  }
-
-  if (tools.length === 0) {
-    // 内置模式兜底
-    tools.push(
+  const tools = [
       {
         name: "ssh_list_servers",
         description: "Lists all SSH servers defined in the loaded configuration.",
@@ -106,32 +82,35 @@ function getToolDefinitions() {
       },
       {
         name: "ssh_session_start",
-        description: "Opens a new persistent interactive shell on the named configured server and returns a generated session ID.",
+        description: "Opens a new persistent interactive shell on the named configured server and returns a short session alias and ID.",
         inputSchema: {
           type: "object",
           properties: {
             server: { type: "string", description: "Server name from configuration" },
-            name: { type: "string", description: "Optional session name for identification" },
+            name: { type: "string", description: "Optional session name" },
+            alias: { type: "string", description: "Optional short alias (^[a-zA-Z0-9_-]{1,16}$)" },
           },
           required: ["server"],
         },
       },
       {
         name: "ssh_session_send",
-        description: "Runs one command inside an already-open session identified by its session ID, reusing the persisted working directory, environment, and history.",
+        description: "Runs one command inside an already-open session (by ID or alias). Returns stdout and exitCode by default; pass verbose:true for cwd/duration.",
         inputSchema: {
           type: "object",
           properties: {
-            session: { type: "string", description: "Session ID from ssh_session_start" },
+            session: { type: "string", description: "Session ID or short alias from ssh_session_start" },
             command: { type: "string", description: "Command to execute in the session" },
             timeout: { type: "number", description: "Command timeout in milliseconds (default: 30000)" },
+            verbose: { type: "boolean", description: "Include cwd and duration in response (default: false)" },
+            maxOutputChars: { type: "number", description: "Max output characters before head/tail truncation (default: 6000)" },
           },
           required: ["session", "command"],
         },
       },
       {
         name: "ssh_session_list",
-        description: "Lists currently active SSH sessions with their ID, server, state, working directory, command count, age, and idle time.",
+        description: "Lists currently active SSH sessions with their ID, alias, server, state, working directory, command count, age, and idle time.",
         inputSchema: {
           type: "object",
           properties: {
@@ -141,18 +120,18 @@ function getToolDefinitions() {
       },
       {
         name: "ssh_session_close",
-        description: "Terminates an open SSH session given its session ID.",
+        description: "Terminates an open SSH session given its session ID or alias (or 'all' to close all sessions).",
         inputSchema: {
           type: "object",
           properties: {
-            session: { type: "string", description: "Session ID to close (or 'all' to close all sessions)" },
+            session: { type: "string", description: "Session ID, alias, or 'all'" },
           },
           required: ["session"],
         },
       },
       {
         name: "ssh_execute",
-        description: "Runs a shell command over SSH on a named configured server and returns stdout, stderr, and exit code.",
+        description: "Runs a shell command over SSH on a named server (reusing persistent session). Returns stdout and exitCode by default; pass verbose:true for cwd/duration/session.",
         inputSchema: {
           type: "object",
           properties: {
@@ -160,8 +139,25 @@ function getToolDefinitions() {
             command: { type: "string", description: "Command to execute" },
             cwd: { type: "string", description: "Working directory (optional)" },
             timeout: { type: "number", description: "Timeout in ms" },
+            verbose: { type: "boolean", description: "Include cwd, duration, and session in response (default: false)" },
+            maxOutputChars: { type: "number", description: "Max output characters before head/tail truncation (default: 6000)" },
           },
           required: ["server", "command"],
+        },
+      },
+      {
+        name: "ssh_exec_batch",
+        description: "Runs multiple commands sequentially in the server's persistent session and returns individual stdout and exitCode per command.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            server: { type: "string", description: "Server name from configuration" },
+            commands: { type: "array", items: { type: "string" }, description: "List of commands to execute (max 20)" },
+            timeout: { type: "number", description: "Per-command timeout in ms (default: 30000)" },
+            stopOnError: { type: "boolean", description: "Stop remaining commands on first non-zero exit (default: false)" },
+            maxOutputChars: { type: "number", description: "Max output characters per command (default: 6000)" },
+          },
+          required: ["server", "commands"],
         },
       },
       {
@@ -200,11 +196,36 @@ function getToolDefinitions() {
             success: { type: "boolean" },
           },
         },
-      }
-    );
-  }
+      },
+      {
+        name: "ssh_upload",
+        description: "Uploads a local file to a remote server via SFTP.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            server: { type: "string" },
+            localPath: { type: "string" },
+            remotePath: { type: "string" },
+          },
+          required: ["server", "localPath", "remotePath"],
+        },
+      },
+      {
+        name: "ssh_download",
+        description: "Downloads a remote file to a local path via SFTP.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            server: { type: "string" },
+            remotePath: { type: "string" },
+            localPath: { type: "string" },
+          },
+          required: ["server", "remotePath", "localPath"],
+        },
+      },
+    ];
 
-  if (tools.length > 0) cachedTools = tools;
+  cachedTools = tools;
   return tools;
 }
 
@@ -228,18 +249,19 @@ async function handleToolCall(name, args) {
     }
 
     case "ssh_session_start": {
-      const { server: serverName, name: sessionLabel } = args || {};
+      const { server: serverName, name: sessionLabel, alias } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       const res = await apiRequest("POST", "/api/sessions/start", {
         server: serverName,
         name: sessionLabel,
+        alias,
       });
       if (!res.ok) throw new Error(res.error || "创建会话失败");
       return res.session;
     }
 
     case "ssh_session_send": {
-      const { session, command, timeout } = args || {};
+      const { session, command, timeout, verbose, maxOutputChars } = args || {};
       if (!session) throw new Error("缺少必需参数: session");
       if (!command) throw new Error("缺少必需参数: command");
       const res = await apiRequest("POST", "/api/sessions/send", {
@@ -249,7 +271,7 @@ async function handleToolCall(name, args) {
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
-      return formatExecResult(res, "output");
+      return formatExecResult(res, { verbose: !!verbose, maxOutputChars });
     }
 
     case "ssh_session_list": {
@@ -270,10 +292,10 @@ async function handleToolCall(name, args) {
     }
 
     case "ssh_execute": {
-      const { server: serverName, command, cwd, timeout } = args || {};
+      const { server: serverName, command, cwd, timeout, verbose, maxOutputChars } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!command) throw new Error("缺少必需参数: command");
-      const fullCmd = cwd ? `cd ${cwd} && ${command}` : command;
+      const fullCmd = cwd ? `cd ${shQuote(cwd)} && ${command}` : command;
       const res = await apiRequest("POST", "/api/exec", {
         server: serverName,
         command: fullCmd,
@@ -281,7 +303,34 @@ async function handleToolCall(name, args) {
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
-      return formatExecResult(res, "stdout", cwd);
+      return formatExecResult(res, { verbose: !!verbose, maxOutputChars, fallbackCwd: cwd });
+    }
+
+    case "ssh_exec_batch": {
+      const { server: serverName, commands, timeout, stopOnError, maxOutputChars } = args || {};
+      if (!serverName) throw new Error("缺少必需参数: server");
+      if (!Array.isArray(commands) || commands.length === 0) throw new Error("缺少必需参数: commands");
+      const res = await apiRequest("POST", "/api/exec/batch", {
+        server: serverName,
+        commands,
+        timeout: timeout || 30000,
+        stopOnError: !!stopOnError,
+        source: "mcp",
+      });
+      if (!res.ok) throw new Error(res.error || "批量命令执行失败");
+      const limit = clampMaxChars(maxOutputChars);
+      return {
+        results: (res.results || []).map((r) => {
+          const item = { command: r.command };
+          const out = cleanMcpOutput(r.stdout || "", limit);
+          const err = cleanMcpOutput(r.stderr || "", limit);
+          if (out) item.stdout = out;
+          if (err) item.stderr = err;
+          item.exitCode = r.code ?? 0;
+          return item;
+        }),
+        cwd: res.cwd || "",
+      };
     }
 
     case "ssh_connection_status": {
@@ -348,6 +397,16 @@ async function handleToolCall(name, args) {
 
 const MCP_MAX_OUTPUT_CHARS = Math.max(1000, Number(process.env.AGY_SSH_MCP_MAX_CHARS) || 6000);
 
+function shQuote(str) {
+  return `'${String(str).replace(/'/g, "'\\''")}'`;
+}
+
+function clampMaxChars(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return MCP_MAX_OUTPUT_CHARS;
+  return Math.max(500, Math.min(50000, Math.floor(n)));
+}
+
 // 清洗 ANSI 控制符并限制 MCP 输出长度，避免大日志撑爆上下文
 function cleanMcpOutput(str, maxChars = MCP_MAX_OUTPUT_CHARS) {
   if (!str) return "";
@@ -363,23 +422,45 @@ function cleanMcpOutput(str, maxChars = MCP_MAX_OUTPUT_CHARS) {
   return `${cleaned.slice(0, head)}\n...[truncated ${cleaned.length - maxChars} chars]...\n${cleaned.slice(-tail)}`;
 }
 
-// 精简命令执行返回字段，省略空 stderr 与冗余元数据
-function formatExecResult(res, outKey = "stdout", fallbackCwd = "") {
+// 精简命令执行返回字段：默认只返回 stdout + exitCode（非零或有错误时补 stderr）；verbose=true 才附带 cwd/duration/session
+function formatExecResult(res, { verbose = false, maxOutputChars, fallbackCwd = "" } = {}) {
+  const limit = clampMaxChars(maxOutputChars);
   const result = {};
-  const out = cleanMcpOutput(res.stdout || "");
-  const err = cleanMcpOutput(res.stderr || "");
-  if (out) result[outKey] = out;
-  if (err) result.stderr = err;
-  result.exitCode = res.code ?? 0;
-  const cwd = res.cwd || fallbackCwd;
-  if (cwd) result.cwd = cwd;
+  const out = cleanMcpOutput(res.stdout || "", limit);
+  const err = cleanMcpOutput(res.stderr || "", limit);
+  const code = res.code ?? 0;
+  if (out) result.stdout = out;
+  if (err && (code !== 0 || verbose || !out)) result.stderr = err;
+  result.exitCode = code;
+  if (verbose) {
+    const cwd = res.cwd || fallbackCwd;
+    if (cwd) result.cwd = cwd;
+    if (res.ms !== undefined) result.duration = res.ms;
+    if (res.session) result.session = res.session;
+  }
   return result;
 }
 
-// 格式化输出为 MCP 标准响应（使用紧凑 JSON，减少缩进换行 Token）
+// 格式化输出为 MCP 标准响应：对象返回 structuredContent + 精简文本，减少 JSON 转义与冗余 Token
 function formatResult(value) {
   if (typeof value === "string") {
     return { content: [{ type: "text", text: value }] };
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    let text;
+    if ("exitCode" in value && ("stdout" in value || "stderr" in value || value.exitCode !== undefined)) {
+      const parts = [];
+      if (value.exitCode !== 0) parts.push(`[exitCode: ${value.exitCode}]`);
+      if (value.stdout) parts.push(value.stdout);
+      if (value.stderr) parts.push(`[stderr]\n${value.stderr}`);
+      text = parts.join("\n") || `exitCode: ${value.exitCode}`;
+    } else {
+      text = JSON.stringify(value);
+    }
+    return {
+      structuredContent: value,
+      content: [{ type: "text", text }],
+    };
   }
   return {
     content: [{ type: "text", text: JSON.stringify(value) }],

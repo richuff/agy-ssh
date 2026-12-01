@@ -14,9 +14,10 @@ Provides SSH server management, persistent shell sessions, and `ssh-manager` MCP
 3. **Batch commands**: Combine related read-only checks into a single `ssh_execute` call (e.g. `pwd && ls -la && tail -n 50 app.log`) and pipe large outputs (`| head -n 50`, `| tail -n 50`) to minimize round-trips and token usage.
 4. **Compact tool signatures** (use directly with `call_mcp_tool` without reading schema JSONs first):
    - `ssh_list_servers`: `{}`
-   - `ssh_execute`: `{ server, command, cwd?, timeout? }`
-   - `ssh_session_start`: `{ server, name? }`
-   - `ssh_session_send`: `{ session, command, timeout? }`
+   - `ssh_execute`: `{ server, command, cwd?, timeout?, verbose?, maxOutputChars? }`
+   - `ssh_exec_batch`: `{ server, commands[], timeout?, stopOnError?, maxOutputChars? }`
+   - `ssh_session_start`: `{ server, name?, alias? }`
+   - `ssh_session_send`: `{ session, command, timeout?, verbose?, maxOutputChars? }` (`session` accepts ID or alias)
    - `ssh_session_list`: `{ server? }`
    - `ssh_session_close`: `{ session }` (`"all"` closes all)
    - `ssh_upload` / `ssh_download`: `{ server, localPath, remotePath }`
