@@ -140,6 +140,7 @@ test("a response arriving while hidden does not commit DOM or cursor and is retr
 test("visibility restore immediately syncs an open panel without polling a closed panel", () => {
   let mounts = 0, syncs = 0;
   const ctx = vm.createContext({ document: { hidden: true, addEventListener() {} }, panel: { open: true },
+    panelDisposed: false, startMenuMaintenance() {}, stopMenuMaintenance() {}, startLogPolling() {}, stopLogPolling() {},
     mountMenuItem() { mounts++; }, syncTerminalLogs() { syncs++; } });
   vm.runInContext(section("  function handleVisibilityChange()", "  let moTimer"), ctx);
   ctx.handleVisibilityChange(); assert.equal(mounts, 0); assert.equal(syncs, 0);

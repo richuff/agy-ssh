@@ -179,4 +179,25 @@ All three display the same 20 commands in the same order. Fresh changed commands
 
 This reduces JSON response payload and repeated DOM replacement, **not request count**. Byte counts exclude HTTP headers, preflights and protocol overhead, and depend on the fixture's command/output lengths. The default history endpoint and MCP consumer remain unchanged. The backend still loads/parses the original stored history on its initial read, and no API-response cache or history-retention change is introduced. No real remote SSH/Antigravity E2E or FPS/memory claim is made.
 
+### Visibility-aware maintenance timer lifecycle
+
+```sh
+node tests/browser/panel-timer-lifecycle.mjs
+# Default baseline is the PR25 merge:
+node tests/browser/panel-timer-lifecycle.mjs 96207d3
+```
+
+This full-panel Chromium check uses Playwright's controlled clock, a mocked API, and synthetic `document.hidden`/visibility-change events. After opening the panel and finishing initial refresh, it advances 60 simulated seconds while hidden:
+
+| Scheduled panel maintenance | Before | After |
+| --- | ---: | ---: |
+| Active log/menu intervals while hidden | 2 | 0 |
+| Log timer callbacks in simulated 60 seconds | 50 | 0 |
+| Menu keepalive callbacks in simulated 60 seconds | 30 | 0 |
+| Log API requests while hidden | 0 | 0 |
+
+Both versions sync immediately on visibility restore. The subsequent six simulated visible seconds still produce five log timer ticks/requests and three menu keepalive ticks. The check exercises 20 rapid hide/show cycles, closing the panel and restoring visibility without reopening it, opening while hidden, cleanup, and the optimized guard against re-arming disposed maintenance. Node tests also cover timer ID zero, paused/bounded missing-nav retry budgets, successful retry cancellation, and visible menu recovery with the panel closed. A ready menu no longer needs an initial 400ms retry interval.
+
+**These are controlled-clock callback/registration counts, not real background-tab or OS wakeup measurements.** Actual Chromium hidden-tab throttling differs, so do not infer CPU, battery or FPS improvements from the 50/30 counts. Only log/menu maintenance intervals and queued menu-repair timers are paused; the scoped mutation observer remains registered, and API deadlines, downloads, SSH work and other one-shot callbacks are not generally cancelled. The foreground cadence and backend/API behavior are unchanged.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
