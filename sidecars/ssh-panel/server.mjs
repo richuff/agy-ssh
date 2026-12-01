@@ -1571,7 +1571,7 @@ function isAllowedOrigin(origin) {
   return /^(?:file:\/\/|vscode-file:\/\/|vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$)/i.test(origin);
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleHttpRequest(req, res) {
   const origin = req.headers.origin;
   if (origin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
@@ -1582,7 +1582,12 @@ const server = http.createServer(async (req, res) => {
   // 预检请求不携带自定义令牌值，必须先于鉴权放行，再由实际请求严格校验令牌
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
 
-  const u = new URL(req.url, "http://127.0.0.1");
+  let u;
+  try {
+    u = new URL(req.url, "http://127.0.0.1");
+  } catch {
+    return json(res, { ok: false, error: "Invalid request URL" }, 400);
+  }
   const p = u.pathname;
   const method = req.method;
   const reqToken = String(req.headers["x-agy-ssh-token"] || "");
@@ -2414,6 +2419,24 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     return json(res, { ok: false, error: String(e?.message || e) }, e?.statusCode || 500);
   }
+}
+
+// EventEmitter does not await an async HTTP listener. Always consume rejections,
+// including failures before route dispatch or while formatting an error response.
+const server = http.createServer((req, res) => {
+  handleHttpRequest(req, res).catch((err) => {
+    console.error("[agy-ssh] request error:", err?.message || err);
+    if (res.destroyed) return;
+    if (!res.headersSent) {
+      try {
+        json(res, { ok: false, error: "Internal server error" }, 500);
+        return;
+      } catch (_) {
+        // If even the fallback responder fails, terminate only this response.
+      }
+    }
+    res.destroy();
+  });
 });
 
 const PORT = Number(process.env.AGY_SSH_PORT) || 18761;
