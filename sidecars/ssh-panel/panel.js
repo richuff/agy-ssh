@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v8";
+  const PANEL_VERSION = "20261201-v9";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1273,8 +1273,12 @@
     return base;
   }
 
+  let fileRequestGeneration = 0;
   async function loadRemoteFiles(targetPath) {
+    const generation = ++fileRequestGeneration;
     if (!current || !serviceAvailable) {
+      filesLoading = false;
+      renderControls();
       fileListEl.innerHTML = '<p class="as-empty">未选择服务器</p>';
       fileSummaryEl.textContent = "未连接";
       return;
@@ -1298,7 +1302,7 @@
         throw new Error(res?.error || "无法读取远程目录");
       }
 
-      if (current?.name !== srvName) return;
+      if (current?.name !== srvName || generation !== fileRequestGeneration) return;
       currentFileDir = res.path || reqPath;
       lastFileServer = srvName;
       filePathInput.value = currentFileDir;
@@ -1306,13 +1310,15 @@
       fileItems = Array.isArray(res.items) ? res.items : (Array.isArray(res.files) ? res.files : []);
       renderFileList();
     } catch (err) {
-      if (current?.name === srvName) {
+      if (current?.name === srvName && generation === fileRequestGeneration) {
         fileListEl.innerHTML = `<p class="as-empty"><strong>读取目录失败</strong>${esc(err.message)}</p>`;
         fileSummaryEl.textContent = "加载失败";
       }
     } finally {
-      filesLoading = false;
-      renderControls();
+      if (generation === fileRequestGeneration) {
+        filesLoading = false;
+        renderControls();
+      }
     }
   }
 
@@ -1433,7 +1439,7 @@
       if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api(`/api/files/download?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(remotePath)}`);
       }
-      if (!res || !res.ok || !res.contentBase64) {
+      if (!res || !res.ok || typeof res.contentBase64 !== "string") {
         throw new Error(res?.error || "下载文件失败");
       }
       const bin = atob(res.contentBase64);
@@ -1690,9 +1696,14 @@
     }
   }
 
+  let logRequestGeneration = 0;
+  let logRequestInFlight = null;
   async function syncTerminalLogs(forceFull = false) {
     if (!current || !panel.open) return;
     const name = current.name;
+    if (!forceFull && logRequestInFlight?.name === name) return;
+    const generation = ++logRequestGeneration;
+    logRequestInFlight = { name, generation };
     const serverChanged = lastSyncServer !== name;
     if (serverChanged || forceFull) {
       lastSyncServer = name;
@@ -1706,7 +1717,7 @@
         ? `/api/terminal/logs?server=${encodeURIComponent(name)}&since=${lastSyncTimestamp}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}`;
       const res = await api(url);
-      if (!res.ok) return;
+      if (!res.ok || current?.name !== name || generation !== logRequestGeneration) return;
 
       updateInputPrompt(res.user, res.host, res.cwd);
 
@@ -1737,7 +1748,11 @@
           }
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      // A failed poll must not block later polls.
+    } finally {
+      if (logRequestInFlight?.generation === generation) logRequestInFlight = null;
+    }
   }
 
   function trimTerminalLogs() {
