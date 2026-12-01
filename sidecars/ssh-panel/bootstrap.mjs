@@ -11,18 +11,45 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const children = [];
 let shuttingDown = false;
+let forceTimer = null;
+let finalTimer = null;
+
+function isAlive(child) {
+  return !!child.pid && child.exitCode === null && child.signalCode === null;
+}
+
+function finishShutdown() {
+  if (!shuttingDown || children.some(isAlive)) return;
+  clearTimeout(forceTimer);
+  clearTimeout(finalTimer);
+  process.exit(0);
+}
 
 function start(file) {
-  const p = spawn(process.execPath, [path.join(__dirname, file)], {
-    stdio: "inherit",
-    windowsHide: true,
-  });
+  if (shuttingDown) return null;
+  let p;
+  try {
+    p = spawn(process.execPath, [path.join(__dirname, file)], {
+      stdio: "inherit",
+      windowsHide: true,
+    });
+  } catch (err) {
+    console.error("[agy-ssh] " + file + " 启动失败:", err.message);
+    shutdown("spawn-error");
+    return null;
+  }
   children.push(p);
-  p.on("exit", (code) => {
+  p.on("error", (err) => {
+    console.error("[agy-ssh] " + file + " 子进程错误:", err.message);
+    shutdown("child-error");
+    finishShutdown();
+  });
+  p.on("exit", (code, signal) => {
     if (!shuttingDown) {
-      console.error("[agy-ssh] " + file + " 退出(code=" + code + ")，重启整个 sidecar");
+      console.error("[agy-ssh] " + file + " 退出(code=" + code + ", signal=" + signal + ")，重启整个 sidecar");
       shutdown("child-exit");
     }
+    finishShutdown();
   });
   return p;
 }
@@ -30,10 +57,26 @@ function start(file) {
 function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
-  for (const c of children) {
-    try { c.kill("SIGTERM"); } catch (e) {}
+  // Wait for exit events (and reaping), rather than exiting after a fixed delay.
+  // A leftover API child can otherwise hold the port through the next restart.
+  forceTimer = setTimeout(() => {
+    for (const child of children.filter(isAlive)) {
+      try { child.kill("SIGKILL"); } catch (err) {
+        console.error("[agy-ssh] 强制终止子进程失败:", err.message);
+      }
+    }
+    finalTimer = setTimeout(() => {
+      console.error("[agy-ssh] 子进程未能退出，停止等待；原因:", reason);
+      process.exit(1);
+    }, 1000);
+    finishShutdown();
+  }, 2000);
+  for (const child of children.filter(isAlive)) {
+    try { child.kill("SIGTERM"); } catch (err) {
+      console.error("[agy-ssh] 终止子进程失败:", err.message);
+    }
   }
-  setTimeout(() => process.exit(0), 200);
+  finishShutdown();
 }
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
