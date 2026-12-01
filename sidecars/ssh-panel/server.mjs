@@ -36,7 +36,7 @@ import { spawn } from "node:child_process";
 const require = createRequire(import.meta.url);
 let ssh2 = null;
 try { ssh2 = require("ssh2"); } catch (e) { console.error("[agy-ssh] ssh2 未加载:", e.message); }
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync, rmSync, readdirSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
 import path from "node:path";
@@ -270,8 +270,32 @@ function connectionCredential(server, body = {}) {
 
 /* ---------------- 一次性 SSH 执行（回退/测试用） ---------------- */
 let knownHostsCache = null;
+function matchKnownHostPattern(patternField, host, port = 22) {
+  const pNum = Number(port) || 22;
+  const target = pNum === 22 ? host : `[${host}]:${pNum}`;
+  const alt22 = pNum === 22 ? `[${host}]:22` : null;
+  for (const rawEntry of patternField.split(",")) {
+    const entry = rawEntry.trim();
+    if (!entry) continue;
+    if (entry.startsWith("|1|")) {
+      const segs = entry.split("|"); // ["", "1", saltB64, hashB64]
+      if (segs.length === 4) {
+        try {
+          const salt = Buffer.from(segs[2], "base64");
+          if (createHmac("sha1", salt).update(target).digest("base64") === segs[3]) return true;
+          if (alt22 && createHmac("sha1", salt).update(alt22).digest("base64") === segs[3]) return true;
+        } catch {}
+      }
+    } else if (entry === target || (alt22 && entry === alt22)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function createHostVerifier(host, port = 22) {
-  const hostId = `${host}:${port || 22}`;
+  const pNum = Number(port) || 22;
+  const hostId = `${host}:${pNum}`;
   return (key) => {
     try {
       const buf = Buffer.isBuffer(key) ? key : Buffer.from(String(key));
@@ -285,15 +309,13 @@ function createHostVerifier(host, port = 22) {
       }
       const sysKh = path.join(homedir(), ".ssh", "known_hosts");
       if (existsSync(sysKh)) {
-        const bracketed = `[${host}]:${port || 22}`;
         let matchedAny = false;
         for (const line of readFileSync(sysKh, "utf8").split(/\r?\n/)) {
           const t = line.trim();
-          if (!t || t.startsWith("#") || t.startsWith("|")) continue;
+          if (!t || t.startsWith("#")) continue;
           const parts = t.split(/\s+/);
           if (parts.length < 3) continue;
-          const hosts = parts[0].split(",");
-          if (hosts.includes(host) || hosts.includes(bracketed)) {
+          if (matchKnownHostPattern(parts[0], host, pNum)) {
             matchedAny = true;
             if (parts[2] === rawB64) {
               knownHostsCache[hostId] = fp;
@@ -841,6 +863,16 @@ class SessionManager {
     this.aliases = new Map(); // lowercase alias -> session id
     this.serverDefaults = new Map();
     this.pendingDefaults = new Map(); // serverName -> Promise<PersistentSession>
+    this.inFlight = new Set(); // 正在建连中的 PersistentSession 实例
+    this.serverEpoch = new Map(); // serverName -> 变更代次
+  }
+
+  getServerEpoch(serverName) {
+    return this.serverEpoch.get(serverName) || 0;
+  }
+
+  bumpServerEpoch(serverName) {
+    this.serverEpoch.set(serverName, this.getServerEpoch(serverName) + 1);
   }
 
   get(idOrAlias) {
@@ -892,7 +924,12 @@ class SessionManager {
   async close(idOrAlias) {
     if (idOrAlias === "all") {
       let count = 0;
+      for (const s of this.inFlight) {
+        this.bumpServerEpoch(s.server);
+        try { s.close(); } catch (e) {}
+      }
       for (const [, s] of this.sessions.entries()) {
+        this.bumpServerEpoch(s.server);
         try { s.close(); } catch (e) {}
         count++;
       }
@@ -913,7 +950,14 @@ class SessionManager {
   }
 
   async closeByServer(serverName) {
+    this.bumpServerEpoch(serverName);
     let count = 0;
+    for (const s of [...this.inFlight]) {
+      if (s.server === serverName) {
+        try { s.close(); } catch (e) {}
+        if (s.alias) this.aliases.delete(s.alias.toLowerCase());
+      }
+    }
     for (const s of [...this.sessions.values()]) {
       if (s.server === serverName) count += await this.close(s.id);
     }
@@ -940,9 +984,9 @@ class SessionManager {
     if (options.sessionId || options.session) {
       const sid = options.sessionId || options.session;
       const s = this.get(sid);
-      if (!s) throw new Error(`会话未找到: ${sid}`);
+      if (!s) throw Object.assign(new Error(`会话未找到: ${sid}`), { statusCode: 404, noFallback: true });
       if (s.server !== serverName) {
-        throw new Error(`会话 ${sid} 属于服务器 ${s.server}，与目标服务器 ${serverName} 不匹配`);
+        throw Object.assign(new Error(`会话 ${sid} 属于服务器 ${s.server}，与目标服务器 ${serverName} 不匹配`), { statusCode: 400, noFallback: true });
       }
       return s;
     }
@@ -959,8 +1003,13 @@ class SessionManager {
       return await this.pendingDefaults.get(serverName);
     }
 
+    const epoch = this.getServerEpoch(serverName);
     const pending = (async () => {
       const s = await this.createSession(serverName, options);
+      if (s.state === "closed" || epoch !== this.getServerEpoch(serverName)) {
+        try { await this.close(s.id); } catch (_) {}
+        throw Object.assign(new Error("服务器配置已变更，会话已取消"), { statusCode: 409, noFallback: true });
+      }
       this.serverDefaults.set(serverName, s.id);
       return s;
     })();
@@ -974,11 +1023,12 @@ class SessionManager {
 
   async createSession(serverName, options = {}) {
     const srv = ensureServers().find((s) => s.name === serverName);
-    if (!srv) throw new Error(`服务器未找到: ${serverName}`);
+    if (!srv) throw Object.assign(new Error(`服务器未找到: ${serverName}`), { statusCode: 404, noFallback: true });
 
     const { credential: cred, error } = connectionCredential(srv, options);
-    if (error) throw new Error(error);
+    if (error) throw Object.assign(new Error(error), { statusCode: 400, noFallback: true });
 
+    const epoch = this.getServerEpoch(serverName);
     const alias = this.allocateAlias(serverName, options.alias);
     const id = options.id || ("sess_" + randomUUID().replace(/-/g, "").slice(0, 12));
     const aliasKey = alias.toLowerCase();
@@ -986,13 +1036,20 @@ class SessionManager {
     this.aliases.set(aliasKey, id);
     const session = new PersistentSession(id, srv, cred, options.name || alias);
     session.alias = alias;
+    this.inFlight.add(session);
     try {
       await session.connect();
+      if (session.state === "closed" || epoch !== this.getServerEpoch(serverName)) {
+        try { session.close(); } catch (_) {}
+        throw Object.assign(new Error("服务器配置已变更或会话已取消"), { statusCode: 409, noFallback: true });
+      }
       this.sessions.set(id, session);
       return session;
     } catch (err) {
       if (this.aliases.get(aliasKey) === id) this.aliases.delete(aliasKey);
       throw err;
+    } finally {
+      this.inFlight.delete(session);
     }
   }
 }
@@ -1718,7 +1775,11 @@ const server = http.createServer(async (req, res) => {
 
         return json(res, { ok: r.ok, code: r.code, stdout: r.stdout, stderr: r.stderr, cwd: r.cwd, ms, session: s.id });
       } catch (err) {
-        // 如果持久化会话遇到问题，回退到一次性 SSH 执行并返回
+        // 显式指定了 session 或属于参数/归属/安全校验失败时，禁止静默回退到一次性执行
+        if (err?.noFallback || b.session || b.sessionId) {
+          return json(res, { ok: false, error: err.message }, err?.statusCode || 400);
+        }
+        // 如果持久化会话遇到连接级问题，回退到一次性 SSH 执行并返回
         console.warn("[agy-ssh] 会话执行异常，回退一次性执行:", err.message);
         const t0 = Date.now();
         const r = await execSSH(srv, command, cred, clampTimeout(b.timeout));
@@ -2123,19 +2184,44 @@ const server = http.createServer(async (req, res) => {
     /* ---- known_hosts ---- */
     if (p === "/api/known-hosts/remove" && method === "POST") {
       const b = await readBody(req);
-      const host = String(b.host || "");
+      const host = String(b.host || "").trim();
+      const port = b.port !== undefined && b.port !== "" ? Number(b.port) : null;
       if (!host) return json(res, { ok: false, error: "缺少 host" }, 400);
-      const kh = path.join(homedir(), ".ssh", "known_hosts");
-      if (!existsSync(kh)) return json(res, { ok: false, error: "known_hosts 不存在" }, 404);
-      const lines = readFileSync(kh, "utf8").split(/\r?\n/);
-      const kept = lines.filter((l) => !l.trim().startsWith(host + " ") && !l.trim().startsWith(host + ","));
-      const removed = lines.length - kept.length;
-      if (removed > 0) {
-        writeFileSync(kh + ".agy-ssh.bak", lines.join("\n"));
-        writeFileSync(kh, kept.join("\n"));
-        audit({ action: "known-hosts-remove", host, removed });
+
+      // 同步清理插件私有指纹库 (~/.agy-ssh/known_hosts.json) 与内存缓存
+      if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+      let removedStore = 0;
+      if (port) {
+        const k = `${host}:${port}`;
+        if (knownHostsCache[k]) { delete knownHostsCache[k]; removedStore++; }
+      } else {
+        for (const k of Object.keys(knownHostsCache)) {
+          if (k.startsWith(host + ":")) { delete knownHostsCache[k]; removedStore++; }
+        }
       }
-      return json(res, { ok: true, removed, backup: kh + ".agy-ssh.bak" });
+      if (removedStore > 0) writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+
+      // 同步清理系统 ~/.ssh/known_hosts
+      const kh = path.join(homedir(), ".ssh", "known_hosts");
+      let removedSys = 0;
+      if (existsSync(kh)) {
+        const lines = readFileSync(kh, "utf8").split(/\r?\n/);
+        const kept = lines.filter((l) => {
+          const t = l.trim();
+          if (!t || t.startsWith("#")) return true;
+          const firstField = t.split(/\s+/)[0] || "";
+          if (port) return !matchKnownHostPattern(firstField, host, port);
+          return !matchKnownHostPattern(firstField, host, 22) && !firstField.split(",").some((x) => x.startsWith(`[${host}]:`));
+        });
+        removedSys = lines.length - kept.length;
+        if (removedSys > 0) {
+          writeFileSync(kh + ".agy-ssh.bak", lines.join("\n"));
+          writeFileSync(kh, kept.join("\n"));
+        }
+      }
+      const removed = removedStore + removedSys;
+      if (removed > 0) audit({ action: "known-hosts-remove", host, port, removedStore, removedSys });
+      return json(res, { ok: true, removed, removedStore, removedSys, backup: removedSys > 0 ? kh + ".agy-ssh.bak" : undefined });
     }
 
     return json(res, { error: "not found" }, 404);
