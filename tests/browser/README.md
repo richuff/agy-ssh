@@ -135,4 +135,26 @@ The 448 HTML characters are the unchanged prompt/command/metadata header. This a
 
 The optimization applies only when cleaned stdout/stderr total at least 4,096 characters and neither stream contains ESC, CR or NUL. Small entries and any such control-containing entry keep the original combined HTML path, preserving parser normalization and ANSI behavior. Existing edge-newline trimming remains. The bodies are still constructed synchronously, fully retained and laid out/painted normally; no task-duration, memory, virtual-scroll or ANSI-heavy-output speedup is claimed.
 
+### Scoped host-menu recovery observation
+
+```sh
+node tests/browser/panel-menu-observer.mjs
+# Default baseline is the PR23 merge:
+node tests/browser/panel-menu-observer.mjs 1519116
+```
+
+With Chromium 158.0.8127.0 on 2026-12-01, a host fixture performs 5,000 deep editor/log append/remove pairs, producing 10,000 unrelated child-list mutations:
+
+| Delivered to the production menu observer | Before | After |
+| --- | ---: | ---: |
+| Mutation records | 10,000 | 0 |
+| Callback deliveries | 1 | 0 |
+| Steady-state subtree registrations | 1 | 0 |
+
+The harness instruments the **specific production menu observer**, excluding browser/test-runner observers. Steady-state scoped registrations cover the nav plus its ancestors (five targets in the initial fixture), rather than one broad body subtree. The raw DOM workload still occurs; this does not claim removal of browser-wide mutation processing or all observer overhead.
+
+Both versions must recover a removed menu with a working open-panel click handler, survive complete sidebar replacement and reparenting, recover after the nav disappears and returns at a new nested location, avoid duplicate menu items, and discard queued repairs/observations on cleanup. The optimized path additionally verifies broad discovery when missing and renewed narrow observation after recovery. Node tests cover scoped target identity, unrelated deep changes, batching (including timer ID zero), hidden/visibility behavior, scope re-registration, and cleanup.
+
+Structural changes to observed ancestors can still schedule a scope check, and a missing sidebar still requires temporary full-body subtree discovery. Initial/periodic retries remain; this is not elimination of all timers or background work. No real Antigravity host/E2E, timing, total-memory or FPS claim is made.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
