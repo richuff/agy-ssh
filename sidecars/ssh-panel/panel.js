@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v16";
+  const PANEL_VERSION = "20261201-v17";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1792,13 +1792,32 @@
 
     const cleanStdout = (entry.stdout || "").replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
     const cleanStderr = (entry.stderr || "").replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
-    const stdoutHtml = cleanStdout ? ansiToHtml(cleanStdout) : "";
-    const stderrHtml = cleanStderr ? ansiToHtml(cleanStderr) : "";
-
-    el.innerHTML = `<div class="as-log-prompt-line"><span class="as-prompt"><span class="as-p-user">${user}@${host}</span><span class="as-p-sep">:</span><span class="as-p-path">${cwd}</span><span class="as-p-char">${char}</span></span><span class="as-log-cmd">${esc(entry.command)}</span><span class="as-log-meta">${metaHtml}</span></div>` +
-      (stdoutHtml ? `<div class="as-log-stdout">${stdoutHtml}</div>` : "") +
-      (stderrHtml ? `<div class="as-log-stderr">${stderrHtml}</div>` : "");
+    const headerHtml = `<div class="as-log-prompt-line"><span class="as-prompt"><span class="as-p-user">${user}@${host}</span><span class="as-p-sep">:</span><span class="as-p-path">${cwd}</span><span class="as-p-char">${char}</span></span><span class="as-log-cmd">${esc(entry.command)}</span><span class="as-log-meta">${metaHtml}</span></div>`;
+    // Avoid escaping/parsing large plain output as HTML. Keep small messages and
+    // ANSI/CR/NUL-containing entries on the original path, including HTML-parser
+    // newline/control-character behavior. Never truncate the retained output.
+    const plain = cleanStdout.length + cleanStderr.length >= 4096 &&
+      !/[\x1b\r\0]/.test(cleanStdout) && !/[\x1b\r\0]/.test(cleanStderr);
+    if (plain) {
+      el.innerHTML = headerHtml;
+      appendPlainLogOutput(el, cleanStdout, "as-log-stdout");
+      appendPlainLogOutput(el, cleanStderr, "as-log-stderr");
+    } else {
+      const stdoutHtml = cleanStdout ? ansiToHtml(cleanStdout) : "";
+      const stderrHtml = cleanStderr ? ansiToHtml(cleanStderr) : "";
+      el.innerHTML = headerHtml +
+        (stdoutHtml ? `<div class="as-log-stdout">${stdoutHtml}</div>` : "") +
+        (stderrHtml ? `<div class="as-log-stderr">${stderrHtml}</div>` : "");
+    }
     return el;
+  }
+
+  function appendPlainLogOutput(parent, text, className) {
+    if (!text) return;
+    const block = document.createElement("div");
+    block.className = className;
+    block.textContent = text;
+    parent.appendChild(block);
   }
 
   function renderWelcomeBanner(user, host) {

@@ -115,4 +115,24 @@ All downloaded files match the original SHA-256 (`8a4e31022a71fb19402875fb7f314e
 
 The chunk size bounds conversion work (up to 768 KiB of decoded bytes per full chunk), **not elapsed task duration or frame rate**. The fallback still copies all bytes, but in separate tasks. Yielding may increase total latency, particularly with timer clamping or a background tab. Full response fetching/JSON parsing, whitespace normalization, output allocation, and Blob construction are not streamed or eliminated; there is no total-memory claim. The API and remote file limits are unchanged. All browser downloads use the synthetic fixture, not a real SSH/SFTP server.
 
+### Long plain-text terminal output
+
+```sh
+node tests/browser/panel-plain-output.mjs
+# Default baseline is the PR22 merge:
+node tests/browser/panel-plain-output.mjs 417065f
+```
+
+A full-panel Chromium 158.0.8127.0 fixture on 2026-12-01 renders a long plain stdout/stderr entry containing Unicode, linefeeds, literal entities and HTML-like text:
+
+| Work for the same retained entry | Before | After |
+| --- | ---: | ---: |
+| UTF-16 characters sent to innerHTML setters | 1,946,512 | 448 |
+| Body characters written via textContent | 0 | 1,167,998 |
+| ANSI converter calls | 2 | 0 |
+
+The 448 HTML characters are the unchanged prompt/command/metadata header. This avoids routing plain bodies through escaping, ANSI conversion and HTML parsing; it does **not** reduce the amount of displayed text or the final DOM. The complete serialized entry and separate stdout/stderr text hashes match the baseline. Literal script/image text creates no active elements and executes no code. Fifteen additional differential cases compare serialized DOM/text hashes across small messages, the 4,096-character threshold, split stdout/stderr, ANSI, CR/CRLF, NUL, Unicode, whitespace and unclosed SGR sequences. Node tests separately cover branch selection, metadata, escaping and non-truncation.
+
+The optimization applies only when cleaned stdout/stderr total at least 4,096 characters and neither stream contains ESC, CR or NUL. Small entries and any such control-containing entry keep the original combined HTML path, preserving parser normalization and ANSI behavior. Existing edge-newline trimming remains. The bodies are still constructed synchronously, fully retained and laid out/painted normally; no task-duration, memory, virtual-scroll or ANSI-heavy-output speedup is claimed.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
