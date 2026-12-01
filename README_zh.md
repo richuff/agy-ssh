@@ -129,7 +129,7 @@ agy-ssh/
 | `/api/exec/batch` | POST | 在同一持久会话中顺序批量执行命令 |
 | `/api/terminal/logs` | GET, DELETE | 查询或清空内存终端日志 |
 | `/api/files/*` | GET, POST | 远程文件管理器接口（`list` / `upload` / `mkdir` / `delete` / `read`） |
-| `/api/known-hosts/remove` | POST | 从 `~/.ssh/known_hosts` 移除指定主机指纹 |
+| `/api/known-hosts/remove` | POST | 同步移除两套信任库中的主机指纹；必须指定 `host` 和 `port`（1–65535） |
 | `/api/exec` | POST | 通过连接池执行远程命令 |
 | `/api/sessions/start` | POST | 显式开启新的交互式持久会话 `{ server, name }` |
 | `/api/sessions/send` | POST | 向持久会话发送执行命令 `{ session, command }` |
