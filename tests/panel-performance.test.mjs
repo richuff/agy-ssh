@@ -80,7 +80,7 @@ function logsHarness() {
     get scrollHeight() { counts.metrics++; return 1000; }, get clientHeight() { counts.metrics++; return 100; },
     get scrollTop() { counts.metrics++; return scrollTop; }, set scrollTop(value) { counts.scrollWrites++; scrollTop = value; } };
   const ctx = vm.createContext({ current: { name: "A" }, panel: { open: true }, document: { hidden: false }, lastSyncServer: "A", lastSyncCursor: null,
-    renderedLogIds: new Set(), out, updateInputPrompt() {}, renderLogEntry(entry) { counts.renders++; return entry; },
+    renderedLogIds: new Set(), maxTerminalLogs: 100, out, updateInputPrompt() {}, renderLogEntry(entry) { counts.renders++; return entry; },
     renderWelcomeBanner: () => ({ id: "welcome" }), trimTerminalLogs() {}, api: async (url) => { calls.push(url); return response; } });
   vm.runInContext(section("  let logRequestGeneration", "  function trimTerminalLogs") + "this.sync=syncTerminalLogs;", ctx);
   return { ctx, calls, counts, children, setResponse(value) { response = value; }, setScroll(value) { scrollTop = value; } };

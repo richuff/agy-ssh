@@ -29,8 +29,10 @@ async function measure(source) {
     window.fetch = async () => ({ json: async () => ({ ok: true, logs: window.mockLogs, cursor: "bench:100", user: "user", host: "host", cwd: "~", path: "~", items: [] }) });
   });
   // Test-only hooks added to an in-memory copy, never to the shipped panel.
+  source = source.replace("function renderLogEntry(entry) {", "function renderLogEntry(entry) { window.__renderCalls = (window.__renderCalls || 0) + 1;");
   source = source.replace('  return "injected";', `
     window.perf = { syncTerminalLogs, updateInputPrompt, loadRemoteFiles, root, out, panel,
+      setLimit(value) { maxTerminalLogs = value; },
       start() { current = { name: "bench", hostname: "host", user: "user" }; servers = [current]; serviceAvailable = true; filesOpen = false; panel.showModal(); } };
     return "injected";`);
   await page.addScriptTag({ content: source });
@@ -66,8 +68,27 @@ async function measure(source) {
     window.fetch = async (...args) => { counts.directoryRequests++; return fetch(...args); };
     await Promise.all(Array.from({ length: 10 }, () => p.loadRemoteFiles("~")));
     window.fetch = fetch;
-    const setProperty = p.root.style.setProperty.bind(p.root.style);
-    p.root.style.setProperty = (...args) => { if (args[0] === "--sidebar-w") counts.resizeWrites++; return setProperty(...args); };
+    // Backend permits up to 500 retained entries; a user can choose a UI limit of 10.
+    // ANSI-rich output exercises work that used to be constructed only to be removed.
+    p.setLimit(10);
+    window.mockLogs = Array.from({ length: 500 }, (_, i) => ({ id: `burst-${i}`, command: `echo ${i}`,
+      stdout: "\u001b[32mhello\u001b[0m\n".repeat(100) }));
+    window.__renderCalls = 0;
+    const logCommits = counts.logCommits;
+    const burstStart = performance.now();
+    await p.syncTerminalLogs(true);
+    counts.burstMs = +(performance.now() - burstStart).toFixed(2);
+    counts.burstRenderCalls = window.__renderCalls;
+    counts.burstCommits = counts.logCommits - logCommits;
+    counts.logCommits = logCommits;
+    counts.burstIds = [...p.out.querySelectorAll(".as-log-entry")].map((el) => el.dataset.id);
+    counts.burstTrimNotice = p.out.querySelector(".as-term-trim-notice")?.textContent;
+    p.setLimit(100);
+    window.__renderCalls = 0;
+    await p.syncTerminalLogs(true);
+    counts.defaultBudgetRenderCalls = window.__renderCalls;
+    counts.defaultBudgetEntries = p.out.querySelectorAll(".as-log-entry").length;
+    counts.logCommits = logCommits;
     return counts;
   });
   // Real pointerdown establishes pointer capture; flood moves within one JS task.
@@ -103,6 +124,14 @@ try {
   assert.equal(current.directoryRequests, 1);
   assert.equal(current.resizeWrites, 1);
   assert.equal(current.persistedWidth, baseline.persistedWidth);
+  assert.equal(current.burstRenderCalls, 10);
+  assert.equal(current.burstCommits, 1);
+  assert.deepEqual(current.burstIds, Array.from({ length: 10 }, (_, i) => `burst-${490 + i}`));
+  assert.deepEqual(current.burstIds, baseline.burstIds);
+  assert.equal(current.burstTrimNotice, baseline.burstTrimNotice);
+  assert.equal(current.defaultBudgetRenderCalls, 100);
+  assert.equal(current.defaultBudgetEntries, 100);
+  assert.equal(current.defaultBudgetEntries, baseline.defaultBudgetEntries);
   console.log(JSON.stringify({ browser: browser.version(), baselineRef, baseline, current,
     note: "Operation counts on a synthetic local fixture, not production FPS. Single-sample timing is diagnostic only." }, null, 2));
 } finally {
