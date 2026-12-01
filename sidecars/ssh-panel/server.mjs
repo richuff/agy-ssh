@@ -344,12 +344,19 @@ function execSSH(server, command, cred, timeoutMs = 30000) {
   const port = server.port || 22;
   const username = (cred && cred.username) || server.user;
   const password = cred && cred.password ? decrypt(cred.password) : "";
+  if (server.proxyJump) {
+    if (password) {
+      return Promise.resolve({
+        ok: false,
+        code: -1,
+        err: `一次性命令暂不支持 ProxyJump (${server.proxyJump}) 与密码同时使用，请改用 SSH 密钥认证`,
+      });
+    }
+    return execSSHSpawn(server, command, cred, timeoutMs);
+  }
   if (password) {
     if (!username) return Promise.resolve({ ok: false, code: -1, err: "密码登录需要 SSH 用户名" });
     return execSSHWithSsh2({ host, port, username, password }, command, timeoutMs);
-  }
-  if (server.proxyJump) {
-    return execSSHSpawn(server, command, cred, timeoutMs);
   }
   const idFile = (cred && cred.identityFile) || server.identityFile;
   const resolved = idFile ? idFile.replace(/^~[\\/]/, homedir() + path.sep) : "";
@@ -415,7 +422,7 @@ class PersistentSession {
       this._cancelPendingInit = () => failConnect(new Error("会话已关闭"));
 
       const timer = setTimeout(() => {
-        if (!connected) {
+        if (!settled) {
           if (this.state !== "closed") this.state = "error";
           failConnect(new Error(`连接服务器 ${this.server} 超时 (15s)`));
         }
@@ -423,7 +430,6 @@ class PersistentSession {
 
       conn.on("ready", () => {
         connected = true;
-        clearTimeout(timer);
         if (this.state === "closed" || myGen !== this.connectGen) {
           return failConnect(new Error("会话已关闭"));
         }
@@ -455,6 +461,7 @@ class PersistentSession {
             }
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
             this._cancelPendingInit = null;
             this.stdoutBuf = "";
             this.stderrBuf = "";
@@ -503,11 +510,10 @@ class PersistentSession {
       });
 
       conn.on("error", (err) => {
-        clearTimeout(timer);
-        if (!connected) {
-          this.state = "error";
-          reject(err);
-        } else {
+        if (!settled) {
+          if (this.state !== "closed") this.state = "error";
+          failConnect(err);
+        } else if (this.state !== "closed") {
           this.state = "disconnected";
         }
       });
@@ -515,7 +521,12 @@ class PersistentSession {
       conn.on("close", () => {
         this.client = null;
         this.stream = null;
-        if (this.state !== "closed") this.state = "disconnected";
+        if (!settled) {
+          if (this.state !== "closed") this.state = "disconnected";
+          failConnect(new Error(`SSH 连接在就绪前关闭 (${this.server})`));
+        } else if (this.state !== "closed") {
+          this.state = "disconnected";
+        }
       });
 
       const host = this.serverConfig.hostname || this.serverConfig.name;
@@ -1232,7 +1243,7 @@ const server = http.createServer(async (req, res) => {
   const method = req.method;
   const reqToken = String(req.headers["x-agy-ssh-token"] || "");
   const tokenOk = reqToken === API_TOKEN;
-  if (p !== "/api/status" && origin && !tokenOk) {
+  if (p !== "/api/status" && !tokenOk) {
     return json(res, { ok: false, error: "Unauthorized: missing or invalid X-Agy-Ssh-Token" }, 401);
   }
 
