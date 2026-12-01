@@ -140,7 +140,7 @@ agy-ssh/
 | `/api/health-check` | POST | 获取机器 CPU、内存、磁盘及系统负载 |
 | `/api/sftp/upload` | POST | SFTP 文件上传 `{ server, localPath, remotePath }` |
 | `/api/sftp/download` | POST | SFTP 文件下载 `{ server, remotePath, localPath }` |
-| `/api/history` | GET | 审计日志与命令执行历史 |
+| `/api/history` | GET | 默认返回完整命令历史；`?view=commands` 返回 `{ ok: true, commands: [...] }`，按原有从新到旧顺序取前 20 条去重、非空命令，不包含输出／元数据 |
 | `/api/test` | POST | 测试服务器连通性与凭据正确性 `{ server }` |
 
 安全与生命周期说明：
@@ -176,6 +176,7 @@ agy-ssh/
 - 下载时的 Base64 转换按每块最多 1 MiB 编码字符处理，块间使用 `scheduler.yield()` 或定时器兼容方式让出主线程。支持的浏览器使用 `Uint8Array.fromBase64`，旧环境使用有界的 `atob`／复制循环，避免一个任务内逐字节处理整个文件。仍需接收／解析完整 JSON 响应、分配完整字节数组和 Blob，不是流式下载；旧环境定时器让出可能增加总转换耗时。
 - 单条日志清理首尾换行后的 stdout/stderr 合计达到 4,096 个字符，且两者都不含 ESC、CR、NUL 时，正文直接写入文本节点，避免长纯文本的 HTML 转义／解析，类似 HTML 的内容仍只作为文字显示。短消息及含控制字符／ANSI 的条目保留原渲染路径；除既有首尾换行清理外不截断内容。此优化不限制布局／绘制耗时，也不是长输出虚拟化。
 - 宿主侧栏存在时，菜单恢复仅监听导航节点及其祖先链的直接子节点变化，不再监听整页子树。侧栏缺失时临时扩大监听以发现重新挂载，找到后再次收缩；祖先结构变化会刷新监听范围。启动重试、定期检查菜单缺失及恢复可见时的修复仍保留。此优化减少稳定状态下编辑器／日志深层更新带来的无关记录，不代表消除所有监听活动。
+- 最近命令菜单改用精简的 `/api/history?view=commands` 视图，不再下载完整历史输出／元数据；兼容旧后端返回的完整历史格式，按钮内容未变时保留原节点和焦点，并忽略过期响应。每次加载仍请求最新数据，不缓存 API 结果，不改变默认完整历史／MCP 响应、历史保留上限或首次磁盘读取／解析。
 - `npm test` 包含确定性的专项回归；可选的 Linux x64 Chromium 模拟 API 对照方法见 [tests/browser/README.md](tests/browser/README.md)。操作次数减少不等同于真实环境的 FPS 保证。
 
 ---

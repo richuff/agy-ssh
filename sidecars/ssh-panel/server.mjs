@@ -260,6 +260,17 @@ function readHistory() {
   if (!historyCache) historyCache = readJson(HISTORY_FILE, [], isRecordList);
   return historyCache;
 }
+function recentHistoryCommands(entries) {
+  const commands = [], seen = new Set();
+  for (const entry of entries) {
+    const command = entry.command;
+    if (!command || seen.has(command)) continue;
+    seen.add(command);
+    commands.push(command);
+    if (commands.length === 20) break;
+  }
+  return commands;
+}
 function pushHistory(entry) {
   let h;
   try {
@@ -1866,7 +1877,13 @@ async function handleHttpRequest(req, res) {
     }
 
     /* ---- 历史 ---- */
-    if (p === "/api/history") return json(res, { ok: true, history: readHistory() });
+    if (p === "/api/history") {
+      const history = readHistory();
+      if (u.searchParams.get("view") === "commands") {
+        return json(res, { ok: true, commands: recentHistoryCommands(history) });
+      }
+      return json(res, { ok: true, history });
+    }
 
     /* ---- 持久化会话管理 (Persistent Sessions) ---- */
     if (p === "/api/sessions/start" && method === "POST") {
