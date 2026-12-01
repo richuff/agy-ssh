@@ -280,3 +280,17 @@ for (const target of ["file", "directory", "missing", "regular-file", "regular-d
     assert.equal(existsSync(selected), false);
   });
 }
+
+test("directory fallback does not change the persistent terminal working directory", shellOptions, async (t) => {
+  const { session, dir } = await shellSession(t);
+  const target = path.join(dir, "browse-only"); mkdirSync(target); writeFileSync(path.join(target, "listed-file"), "data");
+  const ctx = vm.createContext({ ensureServers: () => [{ name: "host" }], normalizeCredBody: (b) => b,
+    getSftpContext: async () => { throw new Error("SFTP unavailable"); }, connectionCredential: () => ({ credential: null }),
+    sessionManager: { serverDefaults: new Map([["host", "test"]]), get: () => session },
+    shQuote: (s) => "'" + s.replace(/'/g, "'\\''") + "'", sortFileItems: (items) => items });
+  vm.runInContext(section("async function listRemoteFiles(", "function cleanServer(") + "this.list=listRemoteFiles;", ctx);
+  const result = await ctx.list("host", target);
+  assert.equal(result.path, target); assert.equal(result.items.some((i) => i.name === "listed-file"), true);
+  assert.equal((await session.run("pwd", 2000)).stdout, dir);
+  assert.equal(session.cwd, dir);
+});
