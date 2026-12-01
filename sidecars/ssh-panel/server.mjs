@@ -18,6 +18,11 @@
  *   POST   /api/health-check                    服务器健康状态与指标检查
  *   POST   /api/sftp/upload                     SFTP 文件上传
  *   POST   /api/sftp/download                   SFTP 文件下载
+ *   GET|POST /api/files, /api/files/list        远程文件管理器目录列表
+ *   POST   /api/files/upload                    远程文件拖拽/Base64上传
+ *   POST   /api/files/mkdir                     远程新建文件夹
+ *   POST   /api/files/delete                    远程删除文件或空目录
+ *   GET|POST /api/files/read, /api/files/download 远程读取/下载文件 (Base64)
  *
  * 会话持久性：
  *   - 保持长连接池与持久 Shell 流
@@ -173,11 +178,22 @@ function audit(entry) {
   try { appendFileSync(AUDIT_LOG, JSON.stringify({ at: Date.now(), ...entry }) + "\n"); }
   catch (e) {}
 }
-function readHistory() { return readJson(HISTORY_FILE, []); }
+let historyCache = null;
+let historyWriteTimer = null;
+function readHistory() {
+  if (!historyCache) historyCache = readJson(HISTORY_FILE, []);
+  return historyCache;
+}
 function pushHistory(entry) {
   const h = readHistory();
   h.unshift({ at: Date.now(), ...entry });
-  writeJson(HISTORY_FILE, h.slice(0, 100));
+  if (h.length > 100) h.length = 100;
+  if (!historyWriteTimer) {
+    historyWriteTimer = setTimeout(() => {
+      historyWriteTimer = null;
+      writeJson(HISTORY_FILE, historyCache || []);
+    }, 500);
+  }
 }
 
 function connectionCredential(server, body = {}) {
@@ -203,9 +219,9 @@ function connectionCredential(server, body = {}) {
 }
 
 /* ---------------- 一次性 SSH 执行（回退/测试用） ---------------- */
-function execSSHPassword(host, port, username, password, command, timeoutMs) {
+function execSSHWithSsh2(connectOpts, command, timeoutMs) {
   return new Promise((resolve) => {
-    if (!ssh2) return resolve({ ok: false, err: "ssh2 库未加载，无法使用密码认证" });
+    if (!ssh2) return resolve({ ok: false, err: "ssh2 库未加载" });
     const { Client } = ssh2;
     const conn = new Client();
     let done = false;
@@ -230,14 +246,14 @@ function execSSHPassword(host, port, username, password, command, timeoutMs) {
     conn.on("error", (e) => finish({ ok: false, err: e.message }));
 
     try {
-      conn.connect({ host, port: port || 22, username, password, readyTimeout: Math.min(timeoutMs, 15000) });
+      conn.connect({ ...connectOpts, readyTimeout: Math.min(timeoutMs, 15000) });
     } catch (e) {
       finish({ ok: false, err: e.message });
     }
   });
 }
 
-function execSSHKey(server, command, cred, timeoutMs) {
+function execSSHSpawn(server, command, cred, timeoutMs) {
   return new Promise((resolve) => {
     const args = [
       "-o", "BatchMode=yes",
@@ -274,17 +290,25 @@ function execSSHKey(server, command, cred, timeoutMs) {
 }
 
 function execSSH(server, command, cred, timeoutMs = 30000) {
+  const host = server.hostname || server.name;
+  const port = server.port || 22;
+  const username = (cred && cred.username) || server.user;
   const password = cred && cred.password ? decrypt(cred.password) : "";
   if (password) {
-    const username = cred.username || server.user;
     if (!username) return Promise.resolve({ ok: false, err: "密码登录需要 SSH 用户名" });
-    return execSSHPassword(
-      server.hostname || server.name,
-      server.port || 22,
-      username,
-      password, command, timeoutMs);
+    return execSSHWithSsh2({ host, port, username, password }, command, timeoutMs);
   }
-  return execSSHKey(server, command, cred, timeoutMs);
+  const idFile = (cred && cred.identityFile) || server.identityFile;
+  const resolved = idFile ? idFile.replace(/^~[\\/]/, homedir() + path.sep) : "";
+  if (ssh2 && username && (resolved && existsSync(resolved) || process.env.SSH_AUTH_SOCK)) {
+    const opts = { host, port, username };
+    if (resolved && existsSync(resolved)) {
+      try { opts.privateKey = readFileSync(resolved); } catch (e) {}
+    }
+    if (!opts.privateKey && process.env.SSH_AUTH_SOCK) opts.agent = process.env.SSH_AUTH_SOCK;
+    if (opts.privateKey || opts.agent) return execSSHWithSsh2(opts, command, timeoutMs);
+  }
+  return execSSHSpawn(server, command, cred, timeoutMs);
 }
 
 /* ---------------- 长期持久化 SSH 会话管理器 ---------------- */
@@ -356,16 +380,11 @@ class PersistentSession {
             if (this.state !== "closed") this.state = "disconnected";
           });
 
-          // 会话启动稍作停顿以吞噬迎宾欢迎词，并获取初始 $PWD
-          setTimeout(async () => {
-            try {
-              this.stdoutBuf = "";
-              this.stderrBuf = "";
-              const init = await this.run("pwd", 5000);
-              if (init.cwd) this.cwd = init.cwd;
-            } catch (e) {}
+          // 通过静默哨兵命令同步等待登录脚本/欢迎词输出完毕，消除固定延时竞态
+          this.run("pwd", 5000).then((init) => {
+            if (init && init.cwd) this.cwd = init.cwd;
             resolve(this);
-          }, 400);
+          }).catch(() => resolve(this));
         });
       });
 
@@ -483,23 +502,33 @@ class PersistentSession {
     task.timer = setTimeout(() => {
       if (this.currentTask === task) {
         const ms = Date.now() - task.startAt;
-        task.resolve({
-          ok: false,
-          code: -1,
-          stdout: this.stdoutBuf,
-          stderr: (this.stderrBuf ? this.stderrBuf + "\n" : "") + `[命令执行超时 (${task.timeout}ms)]`,
-          cwd: this.cwd,
-          ms,
-        });
+        const timedOutStdout = this.stdoutBuf;
+        const timedOutStderr = this.stderrBuf;
         this.currentTask = null;
         this.running = false;
         this.queue.shift();
+        // 超时后远端进程可能仍在运行并继续吐出数据，必须重置连接与缓冲区以防污染后续命令
+        this.stdoutBuf = "";
+        this.stderrBuf = "";
+        try { if (this.stream) this.stream.close(); } catch (_) {}
+        try { if (this.client) this.client.end(); } catch (_) {}
+        this.stream = null;
+        this.client = null;
+        this.state = "disconnected";
+        task.resolve({
+          ok: false,
+          code: -1,
+          stdout: timedOutStdout,
+          stderr: (timedOutStderr ? timedOutStderr + "\n" : "") + `[命令执行超时 (${task.timeout}ms)，已重置会话流]`,
+          cwd: this.cwd,
+          ms,
+        });
         this.processQueue();
       }
     }, task.timeout);
 
-    // 格式：执行真实命令后，打印带有退出码和当前目录的哨兵标记
-    const wrapped = task.cmd + '\nprintf "\\n' + sentinel + ':%d:%s\\n" $? "$PWD"\n';
+    // 格式：执行真实命令后，同时向 stdout 与 stderr 打印哨兵标记，实现双流隔离分帧
+    const wrapped = `${task.cmd}\n__agy_rc=$?; printf "\\n${sentinel}:%d:%s\\n" "$__agy_rc" "$PWD"; printf "\\n${sentinel}_ERR\\n" >&2\n`;
     try {
       this.stream.write(wrapped);
     } catch (e) {
@@ -524,36 +553,38 @@ class PersistentSession {
     const task = this.currentTask;
     const marker = task.sentinel + ":";
     const idx = this.stdoutBuf.indexOf(marker);
-    if (idx !== -1) {
-      const rest = this.stdoutBuf.slice(idx + marker.length);
-      const endIdx = rest.indexOf("\n");
-      if (endIdx !== -1) {
-        clearTimeout(task.timer);
-        const meta = rest.slice(0, endIdx).trim();
-        const colon = meta.indexOf(":");
-        const code = parseInt(meta.slice(0, colon), 10);
-        const cwd = meta.slice(colon + 1);
-        let out = this.stdoutBuf.slice(0, idx);
-        out = out.replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
-        let err = this.stderrBuf.replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
-        this.cwd = cwd || this.cwd;
-        this.lastActiveAt = Date.now();
-        const ms = Date.now() - task.startAt;
+    if (idx === -1) return;
+    const rest = this.stdoutBuf.slice(idx + marker.length);
+    const endIdx = rest.indexOf("\n");
+    if (endIdx === -1) return;
 
-        this.currentTask = null;
-        this.running = false;
-        this.queue.shift();
-        task.resolve({
-          ok: code === 0,
-          code,
-          stdout: out,
-          stderr: err,
-          cwd: this.cwd,
-          ms,
-        });
-        this.processQueue();
-      }
-    }
+    const errMarker = task.sentinel + "_ERR";
+    const errIdx = this.stderrBuf.indexOf(errMarker);
+    if (errIdx === -1) return;
+
+    clearTimeout(task.timer);
+    const meta = rest.slice(0, endIdx).trim();
+    const colon = meta.indexOf(":");
+    const code = parseInt(meta.slice(0, colon), 10);
+    const cwd = meta.slice(colon + 1);
+    const out = this.stdoutBuf.slice(0, idx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
+    const err = this.stderrBuf.slice(0, errIdx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
+    this.cwd = cwd || this.cwd;
+    this.lastActiveAt = Date.now();
+    const ms = Date.now() - task.startAt;
+
+    this.currentTask = null;
+    this.running = false;
+    this.queue.shift();
+    task.resolve({
+      ok: code === 0,
+      code,
+      stdout: out,
+      stderr: err,
+      cwd: this.cwd,
+      ms,
+    });
+    this.processQueue();
   }
 
   close() {
@@ -569,20 +600,44 @@ class PersistentSession {
 class SessionManager {
   constructor() {
     this.sessions = new Map();
+    this.aliases = new Map(); // lowercase alias -> session id
     this.serverDefaults = new Map();
   }
 
-  get(id) {
-    return this.sessions.get(id);
+  get(idOrAlias) {
+    if (!idOrAlias) return undefined;
+    const direct = this.sessions.get(idOrAlias);
+    if (direct) return direct;
+    const resolvedId = this.aliases.get(String(idOrAlias).toLowerCase());
+    return resolvedId ? this.sessions.get(resolvedId) : undefined;
+  }
+
+  allocateAlias(serverName, requested) {
+    const clean = (s) => String(s || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16);
+    if (requested) {
+      const candidate = clean(requested);
+      if (!candidate || candidate.toLowerCase() === "all") {
+        throw new Error(`无效的会话别名: ${requested}`);
+      }
+      if (this.aliases.has(candidate.toLowerCase())) {
+        throw new Error(`会话别名已存在: ${candidate}`);
+      }
+      return candidate;
+    }
+    const base = (clean(serverName) || "ssh").slice(0, 12).toLowerCase();
+    let idx = 1;
+    while (this.aliases.has(`${base}${idx}`)) idx++;
+    return `${base}${idx}`;
   }
 
   list(serverFilter) {
     const now = Date.now();
     const result = [];
-    for (const [id, s] of this.sessions.entries()) {
+    for (const [, s] of this.sessions.entries()) {
       if (serverFilter && !s.server.toLowerCase().includes(serverFilter.toLowerCase())) continue;
       result.push({
         id: s.id,
+        alias: s.alias || s.id,
         name: s.name || s.id,
         server: s.server,
         cwd: s.cwd,
@@ -595,23 +650,25 @@ class SessionManager {
     return result;
   }
 
-  async close(id) {
-    if (id === "all") {
+  async close(idOrAlias) {
+    if (idOrAlias === "all") {
       let count = 0;
-      for (const [sid, s] of this.sessions.entries()) {
+      for (const [, s] of this.sessions.entries()) {
         try { s.close(); } catch (e) {}
         count++;
       }
       this.sessions.clear();
+      this.aliases.clear();
       this.serverDefaults.clear();
       return count;
     }
-    const s = this.sessions.get(id);
+    const s = this.get(idOrAlias);
     if (!s) return 0;
     try { s.close(); } catch (e) {}
-    this.sessions.delete(id);
+    this.sessions.delete(s.id);
+    if (s.alias) this.aliases.delete(s.alias.toLowerCase());
     for (const [srv, sid] of this.serverDefaults.entries()) {
-      if (sid === id) this.serverDefaults.delete(srv);
+      if (sid === s.id) this.serverDefaults.delete(srv);
     }
     return 1;
   }
@@ -619,7 +676,7 @@ class SessionManager {
   async getOrCreateSession(serverName, options = {}) {
     if (options.sessionId || options.session) {
       const sid = options.sessionId || options.session;
-      const s = this.sessions.get(sid);
+      const s = this.get(sid);
       if (!s) throw new Error(`会话未找到: ${sid}`);
       return s;
     }
@@ -644,10 +701,13 @@ class SessionManager {
     const { credential: cred, error } = connectionCredential(srv, options);
     if (error) throw new Error(error);
 
+    const alias = this.allocateAlias(serverName, options.alias);
     const id = options.id || ("sess_" + randomUUID().replace(/-/g, "").slice(0, 12));
-    const session = new PersistentSession(id, srv, cred, options.name || serverName);
+    const session = new PersistentSession(id, srv, cred, options.name || alias);
+    session.alias = alias;
     await session.connect();
     this.sessions.set(id, session);
+    this.aliases.set(alias.toLowerCase(), id);
     return session;
   }
 }
@@ -656,8 +716,8 @@ const sessionManager = new SessionManager();
 
 /* ---------------- 内存级终端日志记录 (Antigravity 运行期间保留，关闭后自动随进程释放) ---------------- */
 const serverTerminalLogs = new Map(); // serverName -> Array<LogEntry>
-const MAX_TERMINAL_LOGS = 500;
-const MAX_OUTPUT_CHARS = 100_000;
+const MAX_TERMINAL_LOGS = Math.max(20, Math.min(500, Number(process.env.AGY_SSH_MAX_LOGS || 100)));
+const MAX_OUTPUT_CHARS = 30_000;
 
 function truncateTerminalOutput(str) {
   if (!str) return "";
@@ -692,7 +752,7 @@ function pushTerminalLog(serverName, entry) {
     source: entry.source || "mcp",
   };
   list.push(logEntry);
-  if (list.length > MAX_TERMINAL_LOGS) {
+  while (list.length > MAX_TERMINAL_LOGS) {
     list.shift();
   }
   return logEntry;
@@ -700,8 +760,8 @@ function pushTerminalLog(serverName, entry) {
 
 function getTerminalLogs(serverName, since = 0) {
   const list = serverTerminalLogs.get(serverName) || [];
-  if (!since) return list;
-  return list.filter((item) => item.timestamp > Number(since));
+  if (!since) return list.slice(-MAX_TERMINAL_LOGS);
+  return list.filter((item) => item.timestamp > Number(since)).slice(-MAX_TERMINAL_LOGS);
 }
 
 /* ---------------- HTTP ---------------- */
@@ -715,15 +775,202 @@ function json(res, obj, status = 200) {
   res.end(body);
 }
 
-function readBody(req) {
-  return new Promise((resolve) => {
-    let b = "";
-    req.on("data", (c) => (b += c));
+function readBody(req, maxBytes = 80 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let len = 0;
+    let failed = false;
+    req.on("data", (c) => {
+      if (failed) return;
+      len += c.length;
+      if (len > maxBytes) {
+        failed = true;
+        reject(new Error(`请求体过大 (超过 ${Math.round(maxBytes / 1024 / 1024)}MB 限制)`));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
-      try { resolve(JSON.parse(b || "{}")); }
-      catch { resolve({}); }
+      if (failed) return;
+      try {
+        const str = Buffer.concat(chunks).toString("utf8");
+        resolve(JSON.parse(str || "{}"));
+      } catch {
+        resolve({});
+      }
+    });
+    req.on("error", (err) => {
+      if (!failed) {
+        failed = true;
+        reject(err);
+      }
     });
   });
+}
+
+function normalizeCredBody(b = {}) {
+  if (b.credential && typeof b.credential === "object") {
+    return { ...b.credential, ...b };
+  }
+  return b;
+}
+
+function shQuote(str) {
+  return "'" + String(str ?? "").replace(/'/g, "'\\''") + "'";
+}
+
+function modeToPerms(mode, isDir, isSym) {
+  const typeChar = isDir ? "d" : (isSym ? "l" : "-");
+  const chars = ["---", "--x", "-w-", "-wx", "r--", "r-x", "rw-", "rwx"];
+  const u = chars[(mode >> 6) & 7];
+  const g = chars[(mode >> 3) & 7];
+  const o = chars[mode & 7];
+  return typeChar + u + g + o;
+}
+
+function formatMtime(sec) {
+  if (!sec || isNaN(sec)) return "";
+  const d = new Date(Number(sec) * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function getSftpContext(serverName, rawBody = {}) {
+  const b = normalizeCredBody(rawBody);
+  const srv = ensureServers().find((s) => s.name === serverName);
+  if (!srv) throw new Error(`服务器未找到: ${serverName}`);
+  const session = await sessionManager.getOrCreateSession(serverName, b);
+  await session.ensureReady();
+  if (!session.client) throw new Error("SSH 客户端未就绪");
+  const sftp = await new Promise((resolve, reject) => {
+    session.client.sftp((err, handle) => {
+      if (err) reject(err);
+      else resolve(handle);
+    });
+  });
+  return { srv, session, sftp };
+}
+
+function sftpRealpath(sftp, targetPath) {
+  return new Promise((resolve) => {
+    sftp.realpath(targetPath || ".", (err, absPath) => {
+      if (err || !absPath) resolve(targetPath || ".");
+      else resolve(absPath);
+    });
+  });
+}
+
+async function resolveRemotePath(sftp, session, inputPath) {
+  let p = String(inputPath || "").trim();
+  if (!p) {
+    p = (session && session.cwd && session.cwd !== "~") ? session.cwd : ".";
+  }
+  if (p === "~") {
+    return await sftpRealpath(sftp, ".");
+  }
+  if (p.startsWith("~/")) {
+    const home = await sftpRealpath(sftp, ".");
+    p = path.posix.join(home, p.slice(2));
+  }
+  return p;
+}
+
+function sortFileItems(items) {
+  return items.sort((a, b) => {
+    if (a.type === "dir" && b.type !== "dir") return -1;
+    if (a.type !== "dir" && b.type === "dir") return 1;
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  });
+}
+
+async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
+  const b = normalizeCredBody(rawBody);
+  const srv = ensureServers().find((s) => s.name === serverName);
+  if (!srv) throw new Error(`服务器未找到: ${serverName}`);
+
+  try {
+    const { session, sftp } = await getSftpContext(serverName, b);
+    const resolvedInput = await resolveRemotePath(sftp, session, targetPath);
+    const absPath = await sftpRealpath(sftp, resolvedInput);
+    const list = await new Promise((resolve, reject) => {
+      sftp.readdir(absPath, (err, entries) => {
+        try { sftp.end(); } catch {}
+        if (err) reject(err);
+        else resolve(entries || []);
+      });
+    });
+
+    const items = [];
+    for (const item of list) {
+      const name = item.filename;
+      if (!name || name === "." || name === "..") continue;
+      const attrs = item.attrs || {};
+      const mode = attrs.mode || 0;
+      const isDir = typeof attrs.isDirectory === "function"
+        ? attrs.isDirectory()
+        : ((mode & 0o170000) === 0o040000);
+      const isSym = typeof attrs.isSymbolicLink === "function"
+        ? attrs.isSymbolicLink()
+        : ((mode & 0o170000) === 0o120000);
+      const longnamePerms = item.longname ? item.longname.split(/\s+/)[0] : "";
+      const permissions = (longnamePerms && longnamePerms.length >= 10)
+        ? longnamePerms.slice(0, 10)
+        : modeToPerms(mode, isDir, isSym);
+      items.push({
+        name,
+        type: isDir ? "dir" : "file",
+        size: Number(attrs.size || 0),
+        mtime: formatMtime(attrs.mtime),
+        permissions,
+      });
+    }
+    return { ok: true, path: absPath, items: sortFileItems(items) };
+  } catch (sftpErr) {
+    // Fallback to quiet shell execution if SFTP subsystem fails
+    const { credential: cred, error } = connectionCredential(srv, b);
+    if (error) throw new Error(error);
+    const activeId = sessionManager.serverDefaults.get(serverName);
+    const activeSess = activeId ? sessionManager.get(activeId) : null;
+    const rawTarget = String(targetPath || "").trim() || activeSess?.cwd || "~";
+    const cdExpr = (rawTarget === "~")
+      ? "cd ~"
+      : (rawTarget.startsWith("~/") ? `cd ~/${shQuote(rawTarget.slice(2))}` : `cd ${shQuote(rawTarget)}`);
+    const cmd = `${cdExpr} && pwd && ls -la --time-style=+%Y-%m-%d_%H:%M 2>/dev/null || ls -la`;
+    let out = "";
+    if (activeSess && activeSess.state === "connected") {
+      const r = await activeSess.run(cmd, 15000);
+      if (!r.ok) throw new Error(r.stderr || sftpErr.message || "读取目录失败");
+      out = r.stdout;
+    } else {
+      const r = await execSSH(srv, cmd, cred, 15000);
+      if (!r.ok) throw new Error(r.err || sftpErr.message || "读取目录失败");
+      out = r.out;
+    }
+    const lines = out.split(/\r?\n/).filter(Boolean);
+    const resolvedPath = lines.shift() || rawTarget;
+    const items = [];
+    for (const line of lines) {
+      if (line.startsWith("total ")) continue;
+      const m = line.match(/^([dlcbps-][rwxstST-]{9}\+?)\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\d{4}-\d{2}-\d{2}_\d{2}:\d{2}|\w+\s+\d+\s+[\d:]+)\s+(.+)$/);
+      if (!m) continue;
+      const perms = m[1].slice(0, 10);
+      const size = Number(m[2]) || 0;
+      const mtime = m[3].replace("_", " ");
+      let name = m[4];
+      if (perms.startsWith("l") && name.includes(" -> ")) {
+        name = name.split(" -> ")[0];
+      }
+      if (name === "." || name === "..") continue;
+      items.push({
+        name,
+        type: perms.startsWith("d") ? "dir" : "file",
+        size,
+        mtime,
+        permissions: perms,
+      });
+    }
+    return { ok: true, path: resolvedPath, items: sortFileItems(items) };
+  }
 }
 
 function cleanServer(s) {
@@ -899,6 +1146,7 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           session: {
             id: s.id,
+            alias: s.alias,
             name: s.name,
             server: s.server,
             cwd: s.cwd,
@@ -991,9 +1239,10 @@ const server = http.createServer(async (req, res) => {
       if (action === "reconnect") {
         const srv = String(b.server || "");
         if (!srv) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
-        await sessionManager.close(srv);
+        const oldId = sessionManager.serverDefaults.get(srv);
+        if (oldId) await sessionManager.close(oldId);
         const s = await sessionManager.getOrCreateSession(srv);
-        return json(res, { ok: true, session: { id: s.id, state: s.state, cwd: s.cwd } });
+        return json(res, { ok: true, session: { id: s.id, alias: s.alias, state: s.state, cwd: s.cwd } });
       }
       if (action === "disconnect") {
         const srv = String(b.server || "");
@@ -1123,6 +1372,76 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    /* ---- 批量执行命令 ---- */
+    if (p === "/api/exec/batch" && method === "POST") {
+      const b = await readBody(req);
+      const name = String(b.server || "");
+      const commands = Array.isArray(b.commands) ? b.commands.map((c) => String(c || "").trim()).filter(Boolean) : [];
+      if (!name || commands.length === 0) {
+        return json(res, { ok: false, error: "缺少 server 或非空 commands 数组" }, 400);
+      }
+      if (commands.length > 20) {
+        return json(res, { ok: false, error: "单次批量命令数量不能超过 20 条" }, 400);
+      }
+
+      const srv = ensureServers().find((s) => s.name === name);
+      if (!srv) return json(res, { ok: false, error: "服务器未找到: " + name }, 404);
+
+      const { credential: cred, error } = connectionCredential(srv, b);
+      if (error) return json(res, { ok: false, error }, 400);
+
+      for (let i = 0; i < commands.length; i++) {
+        const denied = checkCommand(commands[i]);
+        if (denied) {
+          audit({ server: name, command: commands[i], denied, ok: false, batchIndex: i });
+          return json(res, { ok: false, error: `第 ${i + 1} 条命令被安全策略拒绝: ${denied}` }, 403);
+        }
+      }
+
+      const perTimeout = Number(b.timeout) || 30000;
+      const stopOnError = b.stopOnError === true;
+      const user = (cred && cred.username) || srv.user || "user";
+      const host = srv.hostname || srv.name;
+
+      try {
+        const s = await sessionManager.getOrCreateSession(name, {
+          sessionId: b.session || b.sessionId,
+          ...b,
+        });
+        const results = [];
+        for (const cmd of commands) {
+          const t0 = Date.now();
+          const r = await s.run(cmd, perTimeout);
+          const ms = Date.now() - t0;
+          audit({ server: name, session: s.id, command: cmd, ok: r.ok, ms, batch: true });
+          pushTerminalLog(name, {
+            user: (s.cred && s.cred.username) || srv.user || user,
+            host,
+            cwd: r.cwd || s.cwd,
+            command: cmd,
+            stdout: r.stdout,
+            stderr: r.stderr,
+            code: r.code,
+            ok: r.ok,
+            ms,
+            source: b.source || "mcp",
+          });
+          results.push({ command: cmd, stdout: r.stdout, stderr: r.stderr, code: r.code, ms });
+          if (stopOnError && !r.ok) break;
+        }
+        pushHistory({
+          server: name,
+          command: `[batch x${results.length}] ${commands.join(" ; ").slice(0, 200)}`,
+          ok: results.every((r) => r.code === 0),
+          ms: results.reduce((sum, r) => sum + r.ms, 0),
+          out: "",
+        });
+        return json(res, { ok: true, results, cwd: s.cwd, session: s.id, alias: s.alias });
+      } catch (err) {
+        return json(res, { ok: false, error: err.message }, 500);
+      }
+    }
+
     /* ---- 终端日志查询与管理 (内存级，长期保留至 Antigravity 退出) ---- */
     if (p === "/api/terminal/logs" && method === "GET") {
       const serverName = u.searchParams.get("server");
@@ -1192,6 +1511,188 @@ const server = http.createServer(async (req, res) => {
         cwd: s.cwd,
         checkedAt: new Date().toISOString(),
       });
+    }
+
+    /* ---- 远程文件管理器 API (/api/files & /api/files/*) ---- */
+    if ((p === "/api/files" || p === "/api/files/list") && (method === "GET" || method === "POST")) {
+      const b = method === "POST" ? await readBody(req) : {};
+      const srvName = String(b.server || u.searchParams.get("server") || "");
+      const remotePath = String(b.path ?? u.searchParams.get("path") ?? "");
+      if (!srvName) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
+      try {
+        const result = await listRemoteFiles(srvName, remotePath, b);
+        return json(res, result);
+      } catch (err) {
+        return json(res, { ok: false, error: err.message || String(err) }, 500);
+      }
+    }
+
+    if (p === "/api/files/upload" && method === "POST") {
+      const b = await readBody(req, 80 * 1024 * 1024);
+      const srvName = String(b.server || "");
+      const remoteDir = String(b.remoteDir ?? b.path ?? "");
+      const rawFilename = String(b.filename || "");
+      const filename = path.posix.basename(rawFilename.replace(/\\/g, "/"));
+      const contentBase64 = String(b.contentBase64 ?? b.content ?? "");
+
+      if (!srvName || !filename) {
+        return json(res, { ok: false, error: "缺少 server 或 filename 参数" }, 400);
+      }
+
+      const rawB64 = contentBase64.includes(",") ? contentBase64.split(",").pop() : contentBase64;
+      const buf = Buffer.from(rawB64, "base64");
+
+      try {
+        const { srv, session, sftp } = await getSftpContext(srvName, b);
+        const targetDir = await resolveRemotePath(sftp, session, remoteDir);
+        const absDir = await sftpRealpath(sftp, targetDir);
+        const fullRemotePath = path.posix.join(absDir, filename);
+
+        await new Promise((resolve, reject) => {
+          sftp.writeFile(fullRemotePath, buf, (err) => {
+            try { sftp.end(); } catch {}
+            if (err) reject(err);
+            else resolve();
+          });
+        });
+
+        audit({ action: "files-upload", server: srvName, remotePath: fullRemotePath, size: buf.length, ok: true });
+        const user = (session.cred && session.cred.username) || srv.user || "user";
+        const host = srv.hostname || srv.name;
+        pushTerminalLog(srvName, {
+          user,
+          host,
+          cwd: absDir,
+          command: `[SFTP 上传] ${filename} -> ${fullRemotePath} (${buf.length} bytes)`,
+          stdout: `文件上传成功: ${fullRemotePath} (${buf.length} 字节)`,
+          stderr: "",
+          code: 0,
+          ok: true,
+          ms: 0,
+          source: "sftp",
+        });
+
+        return json(res, { ok: true, remotePath: fullRemotePath, size: buf.length });
+      } catch (err) {
+        return json(res, { ok: false, error: err.message || String(err) }, 500);
+      }
+    }
+
+    if (p === "/api/files/mkdir" && method === "POST") {
+      const b = await readBody(req);
+      const srvName = String(b.server || "");
+      const parentPath = String(b.path ?? b.remoteDir ?? "");
+      const name = String(b.name || "").trim();
+      if (!srvName || !name) {
+        return json(res, { ok: false, error: "缺少 server 或目录名称 name" }, 400);
+      }
+      try {
+        const { session, sftp } = await getSftpContext(srvName, b);
+        const resolvedParent = await resolveRemotePath(sftp, session, parentPath);
+        const absParent = await sftpRealpath(sftp, resolvedParent);
+        const targetDir = name.startsWith("/") ? name : path.posix.join(absParent, name);
+
+        await new Promise((resolve, reject) => {
+          sftp.mkdir(targetDir, (err) => {
+            try { sftp.end(); } catch {}
+            if (err) reject(err);
+            else resolve();
+          });
+        });
+        audit({ action: "files-mkdir", server: srvName, path: targetDir, ok: true });
+        return json(res, { ok: true, path: targetDir });
+      } catch (err) {
+        return json(res, { ok: false, error: err.message || String(err) }, 500);
+      }
+    }
+
+    if (p === "/api/files/delete" && method === "POST") {
+      const b = await readBody(req);
+      const srvName = String(b.server || "");
+      const targetPath = String(b.path || "").trim();
+      if (!srvName || !targetPath) {
+        return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
+      }
+      if (targetPath === "/" || targetPath === "." || targetPath === "..") {
+        return json(res, { ok: false, error: "禁止删除根目录或当前目录本身" }, 400);
+      }
+      try {
+        const { session, sftp } = await getSftpContext(srvName, b);
+        const resolvedTarget = await resolveRemotePath(sftp, session, targetPath);
+
+        await new Promise((resolve, reject) => {
+          sftp.stat(resolvedTarget, (statErr, stats) => {
+            if (statErr) {
+              try { sftp.end(); } catch {}
+              return reject(statErr);
+            }
+            const isDir = typeof stats.isDirectory === "function"
+              ? stats.isDirectory()
+              : ((stats.mode & 0o170000) === 0o040000);
+            const fn = isDir ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
+            fn(resolvedTarget, (delErr) => {
+              try { sftp.end(); } catch {}
+              if (delErr) reject(delErr);
+              else resolve();
+            });
+          });
+        });
+        audit({ action: "files-delete", server: srvName, path: resolvedTarget, ok: true });
+        return json(res, { ok: true, path: resolvedTarget });
+      } catch (err) {
+        return json(res, { ok: false, error: err.message || String(err) }, 500);
+      }
+    }
+
+    if ((p === "/api/files/read" || p === "/api/files/download") && (method === "POST" || method === "GET")) {
+      const b = method === "POST" ? await readBody(req) : {};
+      const srvName = String(b.server || u.searchParams.get("server") || "");
+      const targetPath = String(b.path || u.searchParams.get("path") || "").trim();
+      if (!srvName || !targetPath) {
+        return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
+      }
+      const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024; // 10MB safety cap (supports >=5MB required)
+      try {
+        const { session, sftp } = await getSftpContext(srvName, b);
+        const resolvedTarget = await resolveRemotePath(sftp, session, targetPath);
+        const filename = path.posix.basename(resolvedTarget);
+
+        const dataBuf = await new Promise((resolve, reject) => {
+          sftp.stat(resolvedTarget, (statErr, stats) => {
+            if (statErr) {
+              try { sftp.end(); } catch {}
+              return reject(statErr);
+            }
+            const isDir = typeof stats.isDirectory === "function"
+              ? stats.isDirectory()
+              : ((stats.mode & 0o170000) === 0o040000);
+            if (isDir) {
+              try { sftp.end(); } catch {}
+              return reject(new Error("无法直接下载目录"));
+            }
+            if (stats.size > MAX_DOWNLOAD_BYTES) {
+              try { sftp.end(); } catch {}
+              return reject(new Error(`文件过大 (${Math.round(stats.size / 1024 / 1024)}MB)，超过在线下载限制 (10MB)`));
+            }
+            sftp.readFile(resolvedTarget, (readErr, buf) => {
+              try { sftp.end(); } catch {}
+              if (readErr) reject(readErr);
+              else resolve(buf);
+            });
+          });
+        });
+
+        audit({ action: "files-download", server: srvName, path: resolvedTarget, size: dataBuf.length, ok: true });
+        return json(res, {
+          ok: true,
+          filename,
+          path: resolvedTarget,
+          size: dataBuf.length,
+          contentBase64: dataBuf.toString("base64"),
+        });
+      } catch (err) {
+        return json(res, { ok: false, error: err.message || String(err) }, 500);
+      }
     }
 
     /* ---- SFTP 文件上传与下载 ---- */

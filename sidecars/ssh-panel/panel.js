@@ -1,5 +1,5 @@
 /**
- * agy-ssh — Antigravity 中的 SSH 管理面板
+ * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
   if (window.__agy_ssh_cleanup) {
@@ -13,27 +13,76 @@
   style.id = "__agy_ssh_style__";
   style.textContent = `
   #${ITEM_ID}{display:flex}
-  #${ITEM_ID} .agy-ic{width:16px;height:16px;flex:0 0 16px;opacity:.8}
+  #${ITEM_ID} .agy-ic{width:16px;height:16px;flex:0 0 16px;opacity:.88;color:#6E7BF2}
 
   #${ROOT_ID}{
-    --surface:#fff;--sidebar:#f5f8f8;--hover:#eaf0f0;--border:#d4dfdf;
-    --text:#162a2d;--muted:#53686c;--accent:#096d68;--selected:#def1ee;--on-accent:#fff;
-    --success:#176846;--danger:#a82b35;--warning:#7d500f;--warning-bg:#fff6e3;
-    --scrim:rgba(16,22,33,.45);--shadow:rgba(16,22,33,.24);
-    --term-bg:#0c1017;--term-bar:#161b22;--term-border:#30363d;
-    --term-text:#e6edf3;--term-muted:#8b949e;--term-green:#3fb950;
-    --term-blue:#58a6ff;--term-yellow:#d29922;--term-cyan:#39c5cf;
-    --term-magenta:#bc8cff;--term-red:#f85149;--term-white:#f0f6fc;
+    --surface:#FFFFFF;
+    --sidebar:#F8F9FF;
+    --panel-alt:#F3F5FF;
+    --hover:#EEF1FF;
+    --border:#E4E8FC;
+    --border-strong:#D0D7F7;
+    --text:#1E2246;
+    --muted:#646A94;
+    --accent:#6E7BF2;
+    --accent-hover:#4A58E0;
+    --accent-2:#C084FC;
+    --accent-pink:#E056C1;
+    --accent-grad:linear-gradient(135deg,#6E7BF2 0%,#A78BFA 55%,#C882F5 100%);
+    --accent-glow:rgba(110,123,242,.16);
+    --selected:rgba(110,123,242,.13);
+    --on-accent:#FFFFFF;
+    --success:#10B981;
+    --danger:#EF4444;
+    --warning:#F59E0B;
+    --warning-bg:rgba(245,158,11,.13);
+    --scrim:rgba(15,17,30,.52);
+    --shadow:rgba(20,24,52,.22);
+    --term-bg:#0F111E;
+    --term-bar:#16192B;
+    --term-border:#282C47;
+    --term-text:#E8ECFF;
+    --term-muted:#8B92C4;
+    --term-green:#34D399;
+    --term-blue:#7C8BFF;
+    --term-yellow:#F59E0B;
+    --term-cyan:#38BDF8;
+    --term-magenta:#C882F5;
+    --term-red:#F87171;
+    --term-white:#F8FAFC;
     --sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
     --mono:'Cascadia Code','Fira Code','JetBrains Mono','Ubuntu Mono','Menlo',Consolas,monospace;
+    --sidebar-w:195px;
+    --files-w:320px;
+    --files-h:230px;
     color-scheme:light;
   }
   :is(.theme-dark,.vscode-dark) #${ROOT_ID}{
-    --surface:#202b30;--sidebar:#192428;--hover:#2d3c41;--border:#405157;
-    --text:#e8f1f0;--muted:#acbfc2;--accent:#8edacb;--selected:#223f40;--on-accent:#103531;
-    --success:#8ddab2;--danger:#ffabb1;--warning:#f2c679;--warning-bg:#372d23;
-    --scrim:rgba(5,9,15,.66);--shadow:rgba(5,9,15,.4);
-    --term-bg:#0c1017;--term-bar:#161b22;--term-border:#30363d;
+    --surface:#16192B;
+    --sidebar:#1A1D30;
+    --panel-alt:#131524;
+    --hover:#232742;
+    --border:#282C47;
+    --border-strong:#383E63;
+    --text:#E8ECFF;
+    --muted:#8B92C4;
+    --accent:#6E7BF2;
+    --accent-hover:#828DF8;
+    --accent-2:#C882F5;
+    --accent-pink:#E056C1;
+    --accent-grad:linear-gradient(135deg,#6E7BF2 0%,#A78BFA 55%,#C882F5 100%);
+    --accent-glow:rgba(110,123,242,.24);
+    --selected:rgba(110,123,242,.22);
+    --on-accent:#FFFFFF;
+    --success:#34D399;
+    --danger:#F87171;
+    --warning:#F59E0B;
+    --warning-bg:rgba(245,158,11,.18);
+    --scrim:rgba(7,8,16,.72);
+    --shadow:rgba(4,5,12,.58);
+    --term-bg:#0F111E;
+    --term-bar:#1A1D30;
+    --term-border:#282C47;
     color-scheme:dark;
   }
   #${ROOT_ID} *,
@@ -42,83 +91,165 @@
   #${ROOT_ID} [hidden]{display:none!important}
   #${ROOT_ID} form{margin:0}
   #${ROOT_ID} :is(button,summary,select,input):focus-visible{
-    outline:2px solid var(--accent);outline-offset:2px;
+    outline:2px solid var(--accent);outline-offset:1px;
   }
   #${ROOT_ID} .as-panel,
   #${ROOT_ID} .as-dialog{
-    margin:auto;padding:0;max-width:none;max-height:none;border:0;border-radius:12px;
-    background:var(--surface);color:var(--text);font:13px/1.5 var(--sans);
-    box-shadow:0 16px 48px var(--shadow);
+    margin:auto;padding:0;max-width:none;max-height:none;border:1px solid var(--border);border-radius:14px;
+    background:var(--surface);color:var(--text);font:13px/1.45 var(--sans);
+    box-shadow:0 20px 60px var(--shadow),0 0 0 1px var(--accent-glow);
   }
   #${ROOT_ID} .as-panel{
-    width:min(1456px,calc(100% - 40px));height:min(1014px,calc(100% - 40px));overflow:hidden;
+    width:min(1440px,calc(100% - 36px));height:min(940px,calc(100% - 36px));overflow:hidden;
   }
   #${ROOT_ID} .as-panel[open]{display:flex;flex-direction:column}
   #${ROOT_ID} .as-panel::backdrop,
-  #${ROOT_ID} .as-dialog::backdrop{background:var(--scrim)}
-  #${ROOT_ID} .as-top,
-  #${ROOT_ID} .as-sidebar-head,
-  #${ROOT_ID} .as-workspace-head,
-  #${ROOT_ID} .as-terminal-footer{
-    display:flex;align-items:center;justify-content:space-between;gap:12px;
-  }
-  #${ROOT_ID} .as-top{
-    min-height:56px;padding:10px 16px 10px 20px;border-bottom:1px solid var(--border);
-  }
+  #${ROOT_ID} .as-dialog::backdrop{background:var(--scrim);backdrop-filter:blur(3px)}
   #${ROOT_ID} :is(h2,h3,p){margin:0}
-  #${ROOT_ID} .as-top h2,
-  #${ROOT_ID} .as-dialog h2{font-size:16px;font-weight:650}
-  #${ROOT_ID} .as-top h2{display:flex;align-items:center;gap:10px}
-  #${ROOT_ID} .as-brand-icon{
-    display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--selected);color:var(--accent);
+
+  /* ---- Top Bar ---- */
+  #${ROOT_ID} .as-top{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    min-height:50px;padding:7px 14px;border-bottom:1px solid var(--border);
+    background:var(--sidebar);
   }
-  #${ROOT_ID} .as-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-  #${ROOT_ID} .as-service{color:var(--muted);font-size:12px}
-  #${ROOT_ID} .as-service[data-error]{color:var(--danger)}
+  #${ROOT_ID} .as-top-left{
+    display:flex;align-items:center;gap:10px;min-width:0;flex:1;
+  }
+  #${ROOT_ID} .as-top h2{
+    display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;
+    letter-spacing:-.01em;white-space:nowrap;
+  }
+  #${ROOT_ID} .as-brand-icon{
+    display:grid;place-items:center;width:28px;height:28px;border-radius:8px;
+    background:var(--accent-grad);color:#fff;
+    box-shadow:0 2px 10px var(--accent-glow);
+  }
+  #${ROOT_ID} .as-active-pill{
+    display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:420px;
+    padding:3px 10px 3px 8px;border-radius:999px;
+    background:var(--surface);border:1px solid var(--border);
+    box-shadow:0 1px 3px rgba(0,0,0,.04);
+  }
+  #${ROOT_ID} .as-active-pill .as-workspace-name{
+    font-size:12.5px;font-weight:650;color:var(--text);
+  }
+  #${ROOT_ID} .as-active-pill .as-address{
+    font:11.5px/1.3 var(--mono);color:var(--muted);
+  }
+  #${ROOT_ID} .as-top-right{
+    display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  }
+  #${ROOT_ID} .as-action-group{
+    display:inline-flex;align-items:center;gap:4px;
+    padding-right:6px;border-right:1px solid var(--border);
+  }
+  #${ROOT_ID} .as-service{
+    color:var(--muted);font-size:11.5px;padding:2px 8px;border-radius:999px;
+    background:var(--hover);
+  }
+  #${ROOT_ID} .as-service[data-error]{
+    color:var(--danger);background:rgba(239,68,68,.12);
+  }
+
+  /* ---- Buttons & Inputs ---- */
   #${ROOT_ID} .as-btn,
   #${ROOT_ID} .as-select,
   #${ROOT_ID} .as-field input{
-    min-height:32px;margin:0;border:1px solid var(--border);border-radius:6px;
-    background:var(--surface);color:var(--text);font:inherit;
+    min-height:29px;margin:0;border:1px solid var(--border);border-radius:7px;
+    background:var(--surface);color:var(--text);font:12.5px/1.35 var(--sans);
+    transition:background .14s,border-color .14s,color .14s,box-shadow .14s;
   }
   #${ROOT_ID} .as-btn{
     display:inline-flex;align-items:center;justify-content:center;gap:5px;
-    padding:4px 10px;white-space:nowrap;cursor:pointer;
+    padding:4px 10px;white-space:nowrap;cursor:pointer;user-select:none;font-weight:500;
   }
-  #${ROOT_ID} .as-btn:hover:not(:disabled){background:var(--hover)}
-  #${ROOT_ID} .as-btn:active:not(:disabled){background:var(--selected)}
+  #${ROOT_ID} .as-btn:hover:not(:disabled){
+    background:var(--hover);border-color:var(--border-strong);
+  }
+  #${ROOT_ID} .as-btn:active:not(:disabled),
+  #${ROOT_ID} .as-btn[data-active="true"]{
+    background:var(--selected);color:var(--accent);border-color:var(--accent);
+  }
   #${ROOT_ID} .as-btn:disabled,
-  #${ROOT_ID} .as-select:disabled{opacity:.56;cursor:default}
+  #${ROOT_ID} .as-select:disabled{opacity:.5;cursor:default}
   #${ROOT_ID} .as-btn.as-quiet{background:transparent;border-color:transparent}
-  #${ROOT_ID} .as-btn.as-quiet:hover:not(:disabled){background:var(--hover)}
-  #${ROOT_ID} .as-btn.as-primary{
-    color:var(--on-accent);background:var(--accent);border-color:transparent;font-weight:600;
+  #${ROOT_ID} .as-btn.as-quiet:hover:not(:disabled){background:var(--hover);border-color:transparent}
+  #${ROOT_ID} .as-btn.as-quiet[data-active="true"]{
+    background:var(--selected);color:var(--accent);border-color:rgba(110,123,242,.35);
   }
-  #${ROOT_ID} .as-btn.as-primary:hover:not(:disabled){background:var(--accent);filter:brightness(.9)}
+  #${ROOT_ID} .as-btn.as-primary{
+    color:var(--on-accent);background:var(--accent-grad);border-color:transparent;font-weight:600;
+    box-shadow:0 2px 8px var(--accent-glow);
+  }
+  #${ROOT_ID} .as-btn.as-primary:hover:not(:disabled){
+    filter:brightness(1.05);box-shadow:0 3px 12px var(--accent-glow);
+  }
   #${ROOT_ID} .as-btn.as-danger{color:var(--danger)}
-  #${ROOT_ID} .as-btn.as-icon-button{width:32px;padding:0}
-  #${ROOT_ID} .as-icon{width:16px;height:16px;flex:none}
+  #${ROOT_ID} .as-btn.as-icon-button{width:29px;height:29px;padding:0}
+  #${ROOT_ID} .as-btn.as-xs{min-height:25px;padding:2px 7px;font-size:11.5px;border-radius:6px}
+  #${ROOT_ID} .as-btn.as-xs.as-icon-button{width:25px;height:25px;padding:0}
+  #${ROOT_ID} .as-icon{width:15px;height:15px;flex:none}
 
+  /* ---- Main Body Layout (Sidebar + Splitter + Workspace) ---- */
   #${ROOT_ID} .as-body{
-    flex:1;min-height:0;display:grid;grid-template-columns:248px minmax(0,1fr);
+    flex:1;min-height:0;display:flex;position:relative;overflow:hidden;
   }
   #${ROOT_ID} .as-sidebar{
+    width:var(--sidebar-w);flex:0 0 var(--sidebar-w);
     display:flex;flex-direction:column;min-width:0;min-height:0;
     border-right:1px solid var(--border);background:var(--sidebar);
+    transition:width .16s ease,flex-basis .16s ease,opacity .14s ease;
+    overflow:hidden;
   }
-  #${ROOT_ID} .as-sidebar-head{min-height:56px;padding:10px 12px 8px 20px}
-  #${ROOT_ID} .as-sidebar-head h3{display:flex;align-items:baseline;gap:7px;font-size:14px;font-weight:650}
-  #${ROOT_ID} .as-count{color:var(--muted);font:12px var(--mono)}
+  #${ROOT_ID} .as-panel[data-resizing="true"] .as-sidebar,
+  #${ROOT_ID} .as-panel[data-resizing="true"] .as-files-pane{
+    transition:none!important;
+  }
+  #${ROOT_ID} .as-panel[data-sidebar-collapsed="true"] .as-sidebar{
+    width:0!important;flex-basis:0!important;border-right-width:0;opacity:0;pointer-events:none;
+  }
+  #${ROOT_ID} .as-sidebar-resizer{
+    width:5px;flex:0 0 5px;cursor:col-resize;position:relative;z-index:4;
+    background:transparent;margin-left:-2px;margin-right:-3px;
+    transition:background .15s;
+  }
+  #${ROOT_ID} .as-sidebar-resizer:hover,
+  #${ROOT_ID} .as-sidebar-resizer[data-dragging="true"]{
+    background:var(--accent);
+  }
+  #${ROOT_ID} .as-panel[data-sidebar-collapsed="true"] .as-sidebar-resizer{
+    display:none;
+  }
+
+  /* ---- Left Sidebar Content ---- */
+  #${ROOT_ID} .as-sidebar-head{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;
+    min-height:42px;padding:8px 10px 6px 12px;
+  }
+  #${ROOT_ID} .as-sidebar-head h3{
+    display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;
+    color:var(--text);white-space:nowrap;
+  }
+  #${ROOT_ID} .as-count{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+    background:var(--selected);color:var(--accent);font:600 11px/1 var(--mono);
+  }
+  #${ROOT_ID} .as-count:empty{display:none}
+  #${ROOT_ID} .as-sidebar-tools{display:flex;align-items:center;gap:4px}
   #${ROOT_ID} .as-filter{
-    display:flex;align-items:center;gap:8px;margin:0 12px 8px;padding:0 10px;
-    min-height:34px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);
-    outline:none;
+    display:flex;align-items:center;gap:6px;margin:0 8px 7px;padding:0 8px;
+    min-height:29px;border:1px solid var(--border);border-radius:7px;
+    background:var(--surface);color:var(--muted);outline:none;
   }
   #${ROOT_ID} .as-filter:focus,
-  #${ROOT_ID} .as-filter:focus-within{border-color:var(--accent);outline:none!important}
+  #${ROOT_ID} .as-filter:focus-within{
+    border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-glow);outline:none!important;
+  }
   #${ROOT_ID} .as-filter input{
-    width:100%;min-width:0;border:0;outline:none!important;background:transparent;color:var(--text);font:inherit;
-    box-shadow:none!important;-webkit-appearance:none;
+    width:100%;min-width:0;border:0;outline:none!important;background:transparent;
+    color:var(--text);font:12px var(--sans);box-shadow:none!important;-webkit-appearance:none;
   }
   #${ROOT_ID} .as-filter input:focus,
   #${ROOT_ID} .as-filter input:focus-visible,
@@ -127,89 +258,152 @@
     outline:none!important;box-shadow:none!important;border:none!important;
   }
   #${ROOT_ID} .as-filter input::placeholder{color:var(--muted)}
-  #${ROOT_ID} .as-servers{overflow:auto;overscroll-behavior:contain;padding:0 10px 12px}
-  #${ROOT_ID} :is(.as-servers,.as-output,.as-history-list){scrollbar-width:thin}
-  #${ROOT_ID} .as-group{margin:8px 0 4px;padding-inline:10px;color:var(--muted);font-size:12px}
+  #${ROOT_ID} .as-servers{flex:1;overflow:auto;overscroll-behavior:contain;padding:0 7px 10px}
+  #${ROOT_ID} :is(.as-servers,.as-output,.as-history-list,.as-file-list){scrollbar-width:thin}
+  #${ROOT_ID} .as-group{
+    margin:8px 0 3px;padding-inline:7px;color:var(--muted);
+    font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+  }
   #${ROOT_ID} .as-server{
-    width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;
-    padding:7px 10px;margin:0 0 2px;border:0;border-radius:6px;background:transparent;
-    color:var(--text);font:inherit;text-align:left;cursor:pointer;
+    width:100%;display:grid;grid-template-columns:8px minmax(0,1fr);gap:8px;align-items:center;
+    padding:6px 8px;margin:0 0 2px;border:1px solid transparent;border-radius:7px;
+    background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer;
+    transition:background .12s,border-color .12s;
   }
   #${ROOT_ID} .as-server:hover{background:var(--hover)}
-  #${ROOT_ID} .as-server[aria-pressed="true"]{background:var(--selected);color:var(--accent)}
+  #${ROOT_ID} .as-server[aria-pressed="true"]{
+    background:var(--selected);color:var(--accent);
+    border-color:rgba(110,123,242,.3);
+  }
   #${ROOT_ID} .as-server:focus-visible{outline-offset:-2px}
   #${ROOT_ID} .as-server-name,
   #${ROOT_ID} .as-server-address,
   #${ROOT_ID} .as-workspace-name,
   #${ROOT_ID} .as-address{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #${ROOT_ID} .as-server-name{font-weight:600}
-  #${ROOT_ID} .as-server-address,
-  #${ROOT_ID} .as-address{color:var(--muted);font:12px/1.5 var(--mono)}
-  #${ROOT_ID} .as-server-state{width:8px;height:8px;border-radius:50%;background:currentColor}
-  #${ROOT_ID} .as-server-state[data-state="ok"]{color:var(--success)}
-  #${ROOT_ID} .as-server-state[data-state="failed"]{color:var(--danger)}
-  #${ROOT_ID} .as-server-state[data-state="testing"]{color:var(--warning)}
-  #${ROOT_ID} .as-empty{padding:10px;color:var(--muted);overflow-wrap:anywhere}
-  #${ROOT_ID} .as-empty strong{display:block;color:var(--text);font-weight:600}
+  #${ROOT_ID} .as-server-name{font-size:12.5px;font-weight:600;line-height:1.3}
+  #${ROOT_ID} .as-server-address{color:var(--muted);font:11px/1.3 var(--mono)}
+  #${ROOT_ID} .as-server-state{
+    width:7px;height:7px;border-radius:50%;background:var(--border-strong);
+    transition:background .2s,box-shadow .2s;
+  }
+  #${ROOT_ID} .as-server-state[data-state="ok"]{
+    background:var(--success);box-shadow:0 0 6px rgba(16,185,129,.45);
+  }
+  #${ROOT_ID} .as-server-state[data-state="failed"]{
+    background:var(--danger);box-shadow:0 0 6px rgba(239,68,68,.45);
+  }
+  #${ROOT_ID} .as-server-state[data-state="testing"]{
+    background:var(--warning);box-shadow:0 0 6px rgba(245,158,11,.5);
+  }
+  #${ROOT_ID} .as-empty{padding:12px 8px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;text-align:center}
+  #${ROOT_ID} .as-empty strong{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
 
+  /* ---- Workspace & Split Area (Terminal + File Explorer) ---- */
   #${ROOT_ID} .as-workspace{
-    display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;padding:16px;
+    flex:1;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;
+    padding:10px 12px;background:var(--surface);position:relative;
   }
-  #${ROOT_ID} .as-workspace-head{flex-wrap:wrap}
-  #${ROOT_ID} .as-target{flex:1 1 180px;min-width:0}
-  #${ROOT_ID} .as-workspace-name{font-size:18px;font-weight:650}
-  #${ROOT_ID} .as-console-head{
-    display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;
-    border-bottom:1px solid var(--terminal-border);color:var(--terminal-muted);font:12px/1.5 var(--sans);
-  }
-  #${ROOT_ID} .as-console-head strong{font-weight:600;color:var(--terminal-text)}
-  #${ROOT_ID} [data-status][data-state="ok"]{color:var(--terminal-success)}
-  #${ROOT_ID} [data-status][data-state="failed"]{color:var(--terminal-error)}
+  #${ROOT_ID} .as-banners{display:flex;flex-direction:column;gap:6px}
+  #${ROOT_ID} .as-banners:empty{display:none}
   #${ROOT_ID} .as-warning{
-    display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 10px;
-    border-radius:6px;background:var(--warning-bg);color:var(--warning);
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;
+    padding:7px 12px;border-radius:8px;border:1px solid rgba(245,158,11,.35);
+    background:var(--warning-bg);color:var(--warning);font-size:12px;font-weight:500;
   }
-  #${ROOT_ID} .as-warning button{color:inherit}
   #${ROOT_ID} .as-credential-offer{
     display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;
-    padding:9px 10px;border:1px solid var(--border);border-radius:6px;background:var(--sidebar);
+    padding:8px 12px;border:1px solid rgba(110,123,242,.35);border-radius:8px;
+    background:var(--panel-alt);
   }
-  #${ROOT_ID} .as-credential-offer strong{display:block;font-weight:600}
+  #${ROOT_ID} .as-credential-offer strong{display:block;font-weight:600;font-size:12.5px}
+
+  #${ROOT_ID} .as-workbench{
+    flex:1;min-height:0;min-width:0;display:flex;flex-direction:row;gap:0;
+  }
+  #${ROOT_ID} .as-panel[data-files-dock="bottom"] .as-workbench{
+    flex-direction:column;
+  }
+
+  /* ---- Terminal Section ---- */
   #${ROOT_ID} .as-terminal{
-    display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;
-    border:1px solid var(--term-border);border-radius:8px;background:var(--term-bg);
-    color-scheme:dark;color:var(--term-text);font:13px/1.55 var(--mono);
-    box-shadow:inset 0 1px 4px rgba(0,0,0,.4);
+    display:flex;flex:1 1 0%;flex-direction:column;min-width:0;min-height:0;
+    border:1px solid var(--term-border);border-radius:10px;background:var(--term-bg);
+    color-scheme:dark;color:var(--term-text);font:12.5px/1.55 var(--mono);
+    box-shadow:inset 0 1px 6px rgba(0,0,0,.45);overflow:hidden;
   }
   #${ROOT_ID} .as-console-head{
-    display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;
+    display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;
     background:var(--term-bar);border-bottom:1px solid var(--term-border);
-    color:var(--term-muted);font:12px/1.4 var(--sans);
+    color:var(--term-muted);font:12px/1.35 var(--sans);flex-wrap:wrap;
   }
-  #${ROOT_ID} .as-console-title-group{display:flex;align-items:center;gap:8px}
-  #${ROOT_ID} .as-term-dot-badge{color:var(--term-green);font-size:10px;display:inline-block}
-  #${ROOT_ID} .as-console-title-group strong{font-weight:600;color:var(--term-text);font-family:var(--mono)}
+  #${ROOT_ID} .as-console-title-group{display:flex;align-items:center;gap:8px;min-width:0}
+  #${ROOT_ID} .as-term-dot-badge{color:var(--accent-2);font-size:10px;display:inline-block}
+  #${ROOT_ID} .as-console-title-group strong{
+    font-weight:600;color:var(--term-text);font-family:var(--mono);font-size:12px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
   #${ROOT_ID} .as-term-cwd-badge{
-    font:11px/1 var(--mono);padding:2px 6px;border-radius:4px;
-    background:rgba(88,166,255,.15);color:var(--term-blue);border:1px solid rgba(88,166,255,.25);
+    font:11px/1.2 var(--mono);padding:2px 7px;border-radius:5px;cursor:pointer;
+    background:rgba(110,123,242,.18);color:#A5B4FC;border:1px solid rgba(110,123,242,.35);
+    transition:background .15s,border-color .15s;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
-  #${ROOT_ID} .as-console-meta{display:flex;align-items:center;gap:8px}
-  #${ROOT_ID} .as-term-clear-btn{
-    font-size:11px;padding:2px 8px;height:24px;min-height:24px;color:var(--term-muted);
+  #${ROOT_ID} .as-term-cwd-badge:hover{
+    background:rgba(110,123,242,.3);border-color:#818CF8;color:#fff;
   }
-  #${ROOT_ID} .as-term-clear-btn:hover{color:var(--term-text);background:rgba(255,255,255,.08)}
+  #${ROOT_ID} .as-console-meta{display:flex;align-items:center;gap:6px;position:relative}
+  #${ROOT_ID} [data-status]{font-size:11.5px;font-weight:500}
+  #${ROOT_ID} [data-status][data-state="ok"]{color:var(--term-green)}
+  #${ROOT_ID} [data-status][data-state="failed"]{color:var(--term-red)}
+  #${ROOT_ID} [data-status][data-state="testing"]{color:var(--term-yellow)}
+  #${ROOT_ID} .as-term-limit,
+  #${ROOT_ID} .as-term-tool-btn{
+    font:11px/1 var(--sans);padding:3px 7px;height:23px;min-height:23px;
+    display:inline-flex;align-items:center;gap:4px;
+    color:var(--term-muted);background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.08);border-radius:5px;
+    cursor:pointer;user-select:none;transition:background .14s,color .14s,border-color .14s;
+  }
+  #${ROOT_ID} .as-term-limit:hover,
+  #${ROOT_ID} .as-term-tool-btn:hover{
+    color:var(--term-text);background:rgba(110,123,242,.22);border-color:rgba(110,123,242,.45);
+  }
+  #${ROOT_ID} .as-history{position:relative}
+  #${ROOT_ID} .as-history summary{list-style:none}
+  #${ROOT_ID} .as-history summary::-webkit-details-marker{display:none}
+  #${ROOT_ID} .as-history[open] summary{
+    color:#fff;background:rgba(110,123,242,.35);border-color:var(--accent);
+  }
+  #${ROOT_ID} .as-history-list{
+    position:absolute;z-index:20;right:0;top:calc(100% + 6px);
+    width:min(340px,calc(100vw - 60px));max-height:230px;overflow:auto;
+    padding:5px;border:1px solid var(--term-border);border-radius:8px;
+    background:var(--term-bar);box-shadow:0 12px 32px rgba(0,0,0,.5);
+  }
+  #${ROOT_ID} .as-history-list button{
+    display:block;width:100%;border:0;border-radius:5px;padding:6px 8px;
+    color:var(--term-text);background:transparent;font:11.5px/1.4 var(--mono);
+    text-align:left;overflow-wrap:anywhere;cursor:pointer;
+  }
+  #${ROOT_ID} .as-history-list button:hover{background:rgba(110,123,242,.22)}
+
+  #${ROOT_ID} .as-term-trim-notice{
+    padding:4px 8px;margin-bottom:6px;border-radius:4px;
+    background:rgba(110,123,242,.08);border:1px dashed var(--term-border);
+    color:var(--term-muted);font-size:11px;text-align:center;user-select:none;
+  }
   #${ROOT_ID} .as-output{
     flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
-    padding:8px 12px;user-select:text;
+    padding:9px 12px;user-select:text;
     background:var(--term-bg);color:var(--term-text);
   }
   #${ROOT_ID} .as-term-welcome{
-    padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px dashed var(--term-border);
-    color:var(--term-muted);font-size:12px;line-height:1.45;
+    padding:7px 10px;margin-bottom:6px;border-radius:7px;
+    background:linear-gradient(135deg,rgba(110,123,242,.12),rgba(200,130,245,.08));
+    border:1px solid rgba(110,123,242,.24);
+    color:var(--term-muted);font-size:11.5px;line-height:1.45;
   }
-  #${ROOT_ID} .as-term-welcome-title{color:var(--term-text);font-size:13px;margin-bottom:2px}
-  #${ROOT_ID} .as-term-welcome-desc{color:var(--term-muted)}
-  #${ROOT_ID} .as-log-entry{margin:0 0 2px}
+  #${ROOT_ID} .as-term-welcome-title{color:var(--term-text);font-size:12.5px;margin-bottom:2px}
+  #${ROOT_ID} .as-log-entry{margin:0 0 3px}
   #${ROOT_ID} .as-log-prompt-line{
     display:flex;align-items:baseline;flex-wrap:wrap;margin:0;line-height:1.45;
   }
@@ -219,14 +413,14 @@
   #${ROOT_ID} .as-p-user{color:var(--term-green);font-weight:600}
   #${ROOT_ID} .as-p-sep{color:var(--term-text);opacity:.7}
   #${ROOT_ID} .as-p-path{color:var(--term-blue);font-weight:600}
-  #${ROOT_ID} .as-p-char{color:var(--term-white);margin-left:2px;margin-right:8px}
+  #${ROOT_ID} .as-p-char{color:var(--accent-2);margin-left:3px;margin-right:8px;font-weight:700}
   #${ROOT_ID} .as-log-cmd{color:var(--term-white);font-weight:500;overflow-wrap:anywhere}
   #${ROOT_ID} .as-log-meta{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:11px;user-select:none}
   #${ROOT_ID} .as-badge-mcp{
-    font:10px/1.2 var(--sans);padding:1px 6px;border-radius:3px;
-    background:rgba(188,140,255,.2);color:var(--term-magenta);border:1px solid rgba(188,140,255,.35);
+    font:10px/1.2 var(--sans);padding:1px 6px;border-radius:4px;
+    background:rgba(200,130,245,.2);color:var(--term-magenta);border:1px solid rgba(200,130,245,.38);
   }
-  #${ROOT_ID} .as-log-time{color:var(--term-muted);font-size:11px}
+  #${ROOT_ID} .as-log-time{color:var(--term-muted);font-size:10.5px}
   #${ROOT_ID} .as-log-exit{color:var(--term-red);font-weight:600}
   #${ROOT_ID} .as-log-stdout{
     color:var(--term-text);line-height:1.45;white-space:pre-wrap;word-break:break-all;margin:0;
@@ -235,14 +429,24 @@
     color:var(--term-red);line-height:1.45;white-space:pre-wrap;word-break:break-all;margin:0;
   }
   #${ROOT_ID} .as-command{
-    display:flex;align-items:center;gap:0;padding:6px 10px 6px 14px;
+    display:flex;align-items:center;gap:0;padding:5px 8px 5px 12px;
     background:var(--term-bar);border-top:1px solid var(--term-border);
-    border-radius:0 0 7px 7px;
   }
-  #${ROOT_ID} .as-command:focus-within{border-top-color:var(--term-green)}
+  #${ROOT_ID} .as-command .as-prompt{
+    max-width:45%;min-width:0;overflow:hidden;flex:0 1 auto;
+  }
+  #${ROOT_ID} .as-command .as-p-user{
+    flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  }
+  #${ROOT_ID} .as-command .as-p-sep,
+  #${ROOT_ID} .as-command .as-p-char{flex:none}
+  #${ROOT_ID} .as-command .as-p-path{
+    flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  }
+  #${ROOT_ID} .as-command:focus-within{border-top-color:var(--accent)}
   #${ROOT_ID} .as-cmd-input{
-    flex:1;min-width:0;height:30px;padding:0 2px;border:0;outline:none!important;background:transparent;
-    color:var(--term-white);font:inherit;caret-color:var(--term-green);box-shadow:none!important;
+    flex:1;min-width:0;height:28px;padding:0 4px;border:0;outline:none!important;background:transparent;
+    color:var(--term-white);font:inherit;caret-color:var(--accent-2);box-shadow:none!important;
   }
   #${ROOT_ID} .as-cmd-input:focus,
   #${ROOT_ID} .as-cmd-input:focus-visible,
@@ -250,66 +454,154 @@
   body[data-agy-theme] #${ROOT_ID} .as-cmd-input:focus-visible{
     outline:none!important;box-shadow:none!important;border:none!important;
   }
-  #${ROOT_ID} .as-cmd-input::placeholder{color:var(--term-muted);opacity:1}
-  #${ROOT_ID} .as-command .as-btn{font:600 13px var(--sans)}
+  #${ROOT_ID} .as-cmd-input::placeholder{color:var(--term-muted);opacity:.75}
+  #${ROOT_ID} .as-cmd-run{width:28px;height:28px;min-height:28px;padding:0;flex:none;margin-left:6px;border-radius:6px}
   #${ROOT_ID} .as-output::selection,
-  #${ROOT_ID} .as-output *::selection{color:var(--term-white);background:#264f78}
-  #${ROOT_ID} .as-terminal-footer{position:relative;color:var(--muted);font-size:12px;min-height:32px}
-  #${ROOT_ID} .as-terminal-footer > .as-actions{margin-left:auto}
-  #${ROOT_ID} .as-history summary{list-style:none}
-  #${ROOT_ID} .as-history summary::-webkit-details-marker{display:none}
-  #${ROOT_ID} .as-history[open] summary{background:var(--selected)}
-  #${ROOT_ID} .as-history-list{
-    position:absolute;z-index:1;right:0;bottom:calc(100% + 8px);
-    width:min(360px,calc(100vw - 54px));max-height:min(240px,34vh);overflow:auto;
-    padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface);
-  }
-  #${ROOT_ID} .as-history-list button{
-    display:block;width:100%;border:0;border-radius:4px;padding:7px 8px;
-    color:var(--text);background:transparent;font:12px/1.5 var(--mono);
-    text-align:left;overflow-wrap:anywhere;cursor:pointer;
-  }
-  #${ROOT_ID} .as-history-list button:hover{background:var(--hover)}
-  #${ROOT_ID} .as-history-list button:focus-visible{outline-offset:-2px}
+  #${ROOT_ID} .as-output *::selection{color:#fff;background:rgba(110,123,242,.45)}
 
+  /* ---- Remote File Explorer Pane (Side / Bottom Dock + Drag & Drop Upload) ---- */
+  #${ROOT_ID} .as-files-resizer{
+    flex:0 0 8px;cursor:col-resize;position:relative;z-index:3;
+    display:flex;align-items:center;justify-content:center;
+  }
+  #${ROOT_ID} .as-files-resizer::after{
+    content:"";width:2px;height:28px;border-radius:2px;background:var(--border-strong);
+    transition:background .15s,height .15s;
+  }
+  #${ROOT_ID} .as-files-resizer:hover::after,
+  #${ROOT_ID} .as-files-resizer[data-dragging="true"]::after{
+    background:var(--accent);height:48px;
+  }
+  #${ROOT_ID} .as-panel[data-files-dock="bottom"] .as-files-resizer{
+    cursor:row-resize;
+  }
+  #${ROOT_ID} .as-panel[data-files-dock="bottom"] .as-files-resizer::after{
+    width:36px;height:2px;
+  }
+  #${ROOT_ID} .as-panel[data-files-dock="bottom"] .as-files-resizer:hover::after{
+    width:56px;height:2px;
+  }
+
+  #${ROOT_ID} .as-files-pane{
+    width:var(--files-w);flex:0 0 var(--files-w);
+    display:flex;flex-direction:column;min-width:220px;min-height:150px;
+    border:1px solid var(--border);border-radius:10px;
+    background:var(--sidebar);overflow:hidden;position:relative;
+  }
+  #${ROOT_ID} .as-panel[data-files-dock="bottom"] .as-files-pane{
+    width:100%;height:var(--files-h);flex:0 0 var(--files-h);
+  }
+  #${ROOT_ID} .as-files-head{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;
+    padding:6px 10px;border-bottom:1px solid var(--border);background:var(--panel-alt);
+  }
+  #${ROOT_ID} .as-files-title{
+    display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--text);
+  }
+  #${ROOT_ID} .as-files-title svg{color:var(--accent)}
+  #${ROOT_ID} .as-files-toolbar{
+    display:flex;align-items:center;gap:4px;
+  }
+  #${ROOT_ID} .as-files-pathbar{
+    display:flex;align-items:center;gap:4px;padding:5px 8px;
+    border-bottom:1px solid var(--border);background:var(--surface);
+  }
+  #${ROOT_ID} .as-file-path-input{
+    flex:1;min-width:0;height:24px;padding:0 7px;border:1px solid var(--border);
+    border-radius:5px;background:var(--sidebar);color:var(--text);
+    font:11.5px/1.3 var(--mono);outline:none!important;
+  }
+  #${ROOT_ID} .as-file-path-input:focus{
+    border-color:var(--accent)!important;box-shadow:0 0 0 2px var(--accent-glow)!important;
+  }
+  #${ROOT_ID} .as-file-list{
+    flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 6px;
+  }
+  #${ROOT_ID} .as-file-row{
+    display:grid;grid-template-columns:18px minmax(0,1fr) auto auto;align-items:center;gap:7px;
+    padding:5px 7px;border-radius:6px;cursor:pointer;user-select:none;
+    font-size:12px;color:var(--text);transition:background .12s;
+  }
+  #${ROOT_ID} .as-file-row:hover{background:var(--hover)}
+  #${ROOT_ID} .as-file-row[data-type="dir"] .as-file-ic{color:var(--accent)}
+  #${ROOT_ID} .as-file-row[data-type="file"] .as-file-ic{color:var(--muted)}
+  #${ROOT_ID} .as-file-name{
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;
+  }
+  #${ROOT_ID} .as-file-row[data-type="dir"] .as-file-name{font-weight:600}
+  #${ROOT_ID} .as-file-meta{
+    font:11px var(--mono);color:var(--muted);white-space:nowrap;
+  }
+  #${ROOT_ID} .as-file-actions{
+    display:inline-flex;align-items:center;gap:2px;opacity:0;transition:opacity .12s;
+  }
+  #${ROOT_ID} .as-file-row:hover .as-file-actions{opacity:1}
+  #${ROOT_ID} .as-files-footer{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:5px 10px;border-top:1px solid var(--border);background:var(--panel-alt);
+    font-size:11px;color:var(--muted);
+  }
+  #${ROOT_ID} .as-drop-hint{
+    display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-weight:500;
+  }
+
+  /* ---- Drag-and-Drop Overlay & Upload Toast ---- */
+  #${ROOT_ID} .as-drop-overlay{
+    position:absolute;inset:6px;z-index:30;border-radius:10px;
+    border:2px dashed var(--accent);
+    background:linear-gradient(135deg,rgba(110,123,242,.22),rgba(200,130,245,.22));
+    backdrop-filter:blur(4px);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    color:var(--text);pointer-events:none;
+    box-shadow:inset 0 0 24px var(--accent-glow);
+  }
+  #${ROOT_ID} .as-drop-overlay-icon{
+    width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
+    background:var(--accent-grad);color:#fff;box-shadow:0 4px 16px var(--accent-glow);
+  }
+  #${ROOT_ID} .as-drop-overlay strong{font-size:13.5px;font-weight:700}
+  #${ROOT_ID} .as-drop-overlay span{
+    font:11.5px var(--mono);padding:2px 8px;border-radius:999px;
+    background:var(--surface);border:1px solid var(--border);color:var(--accent);
+  }
+  #${ROOT_ID} .as-upload-toast{
+    position:absolute;right:14px;bottom:14px;z-index:35;
+    display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:8px;
+    background:var(--surface);border:1px solid var(--accent);
+    color:var(--text);font-size:12px;font-weight:600;
+    box-shadow:0 8px 24px var(--shadow);
+  }
+  #${ROOT_ID} .as-upload-toast[data-state="error"]{border-color:var(--danger);color:var(--danger)}
+  #${ROOT_ID} .as-upload-toast[data-state="ok"]{border-color:var(--success);color:var(--success)}
+
+  /* ---- Dialogs ---- */
   #${ROOT_ID} .as-dialog{
     width:min(448px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto;
   }
-  #${ROOT_ID} .as-form h2{padding:17px 22px;border-bottom:1px solid var(--border);font-size:17px}
-  #${ROOT_ID} [data-dlg-body]{padding:18px 22px 0}
-  #${ROOT_ID} .as-field{display:grid;gap:4px;min-width:0;margin-bottom:12px;font-weight:600}
+  #${ROOT_ID} .as-form h2{padding:15px 20px;border-bottom:1px solid var(--border);font-size:15.5px;font-weight:700}
+  #${ROOT_ID} [data-dlg-body]{padding:16px 20px 0}
+  #${ROOT_ID} .as-field{display:grid;gap:4px;min-width:0;margin-bottom:12px;font-weight:600;font-size:12.5px}
   #${ROOT_ID} .as-field input{
-    width:100%;min-height:36px;padding:7px 10px;font-weight:400;outline:none;box-shadow:none;
+    width:100%;min-height:34px;padding:6px 10px;font-weight:400;outline:none;box-shadow:none;
   }
   #${ROOT_ID} .as-field input:focus,
   #${ROOT_ID} .as-field input:focus-visible,
   body[data-agy-theme] #${ROOT_ID} .as-field input:focus,
   body[data-agy-theme] #${ROOT_ID} .as-field input:focus-visible{
-    border-color:var(--accent)!important;outline:none!important;box-shadow:none!important;
+    border-color:var(--accent)!important;outline:none!important;box-shadow:0 0 0 2px var(--accent-glow)!important;
   }
   #${ROOT_ID} .as-password-entry{display:flex;gap:8px}
   #${ROOT_ID} .as-password-entry input{min-width:0}
-  #${ROOT_ID} .as-select{width:100%;min-height:36px;padding:6px 10px;color:var(--text);font-weight:400;cursor:pointer}
-  @supports (appearance:base-select){
-    #${ROOT_ID} .as-select,#${ROOT_ID} .as-select::picker(select){appearance:base-select}
-    #${ROOT_ID} .as-select::picker(select){
-      margin-block:4px;padding:4px;border:1px solid var(--border);border-radius:8px;
-      background:var(--surface);color:var(--text);box-shadow:0 7px 20px var(--shadow);
-    }
-    #${ROOT_ID} .as-select::picker-icon{color:var(--muted)}
-    #${ROOT_ID} .as-select option{padding:7px 9px;border-radius:5px;font:13px/1.5 var(--sans)}
-    #${ROOT_ID} .as-select option:checked{background:var(--selected);color:var(--accent)}
-    #${ROOT_ID} .as-select option:hover{background:var(--hover)}
-  }
+  #${ROOT_ID} .as-select{width:100%;min-height:34px;padding:5px 10px;color:var(--text);font-weight:400;cursor:pointer}
   #${ROOT_ID} .as-user-control{
-    display:flex;align-items:center;gap:8px;padding:0 4px 0 11px;border:1px solid var(--border);
+    display:flex;align-items:center;gap:8px;padding:0 4px 0 10px;border:1px solid var(--border);
     border-radius:7px;color:var(--muted);background:var(--surface);anchor-name:--agy-ssh-user;
     outline:none;
   }
   #${ROOT_ID} .as-user-control:focus,
   #${ROOT_ID} .as-user-control:focus-within{border-color:var(--accent);outline:none!important}
   #${ROOT_ID} .as-user-control input{
-    flex:1;min-width:0;border:0;outline:none!important;background:transparent;padding:7px 0;
+    flex:1;min-width:0;border:0;outline:none!important;background:transparent;padding:6px 0;
     box-shadow:none!important;-webkit-appearance:none;
   }
   #${ROOT_ID} .as-user-control input:focus,
@@ -324,45 +616,36 @@
     inset:auto;margin:5px 0;position:fixed;position-anchor:--agy-ssh-user;top:anchor(bottom);left:anchor(left);
     width:anchor-size(width);position-try-fallbacks:flip-block;max-height:min(180px,30vh);overflow:auto;
     padding:5px;border:1px solid var(--border);border-radius:9px;background:var(--surface);
-    color:var(--text);font:13px/1.5 var(--sans);box-shadow:0 7px 20px var(--shadow);
+    color:var(--text);font:12.5px/1.45 var(--sans);box-shadow:0 7px 20px var(--shadow);
   }
   #${ROOT_ID} .as-user-option{
-    display:flex;align-items:center;gap:9px;min-height:36px;padding:6px 10px;border-radius:5px;cursor:pointer;
+    display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border-radius:5px;cursor:pointer;
   }
   #${ROOT_ID} .as-user-option span{flex:1;overflow-wrap:anywhere;font-family:var(--mono)}
   #${ROOT_ID} .as-user-option:hover,#${ROOT_ID} .as-user-option[data-active]{background:var(--hover)}
   #${ROOT_ID} .as-user-option[aria-selected=true]{color:var(--accent);background:var(--selected)}
   #${ROOT_ID} .as-field input::placeholder{color:var(--muted);opacity:1}
-  #${ROOT_ID} .as-field-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(70px,1fr);gap:12px}
-  #${ROOT_ID} [data-server-user]{padding-top:14px;border-top:1px solid var(--border)}
-  #${ROOT_ID} .as-hint{color:var(--muted);font-size:12px;font-weight:400}
-  #${ROOT_ID} .as-dlg-error{color:var(--danger);margin:12px 22px 0}
-  #${ROOT_ID} .as-dlg-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px;padding:12px 22px;border-top:1px solid var(--border);background:var(--sidebar)}
+  #${ROOT_ID} .as-field-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(70px,1fr);gap:10px}
+  #${ROOT_ID} [data-server-user]{padding-top:12px;border-top:1px solid var(--border)}
+  #${ROOT_ID} .as-hint{color:var(--muted);font-size:11.5px;font-weight:400}
+  #${ROOT_ID} .as-dlg-error{color:var(--danger);margin:10px 20px 0;font-size:12px}
+  #${ROOT_ID} .as-dlg-actions{
+    display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;
+    margin-top:14px;padding:10px 20px;border-top:1px solid var(--border);background:var(--sidebar);
+  }
   #${ROOT_ID} .as-dlg-actions [data-delete-server]{margin-right:auto}
   #${ROOT_ID} .as-cred-row{
     display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);
   }
-  #${ROOT_ID} .as-cred-row:first-child{margin-top:8px}
+  #${ROOT_ID} .as-cred-row:first-child{margin-top:6px}
   #${ROOT_ID} .as-cred-identity{flex:1 1 110px;min-width:0;overflow-wrap:anywhere}
   #${ROOT_ID} .as-cred-identity strong{display:block}
   #${ROOT_ID} .as-add-cred{margin-top:12px}
 
-  @media (max-width:720px){
-    #${ROOT_ID} .as-panel{width:calc(100% - 16px);height:calc(100% - 16px)}
-    #${ROOT_ID} .as-top{min-height:48px;padding:7px 10px 7px 14px}
-    #${ROOT_ID} .as-top .as-actions{justify-content:flex-end;gap:4px}
-    #${ROOT_ID} .as-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-    #${ROOT_ID} .as-sidebar{max-height:31vh;border-right:0;border-bottom:1px solid var(--border)}
-    #${ROOT_ID} .as-sidebar-head{min-height:44px;padding:6px 10px 5px 14px}
-    #${ROOT_ID} .as-servers{padding-bottom:6px}
-    #${ROOT_ID} .as-workspace{padding:10px;gap:8px}
-    #${ROOT_ID} .as-workspace-head{gap:6px 12px}
-    #${ROOT_ID} .as-command{gap:6px;padding-inline:8px}
-    #${ROOT_ID} .as-output{padding:10px}
-  }
-  @media (max-height:500px){
-    #${ROOT_ID} .as-body{overflow-y:auto}
-    #${ROOT_ID} .as-workspace{min-height:310px}
+  @media (max-width:760px){
+    #${ROOT_ID} .as-panel{width:calc(100% - 14px);height:calc(100% - 14px)}
+    #${ROOT_ID} .as-workbench{flex-direction:column}
+    #${ROOT_ID} .as-files-pane{width:100%!important;height:210px!important;flex:0 0 210px!important}
   }
   `;
   const existingStyle = document.getElementById("__agy_ssh_style__");
@@ -372,7 +655,46 @@
     document.head.appendChild(style);
   }
 
-  const PANEL_VERSION = "20261124-v3";
+  const PANEL_VERSION = "20261126-v7";
+  const DEFAULT_MAX_LOGS = 100;
+  function getMaxTerminalLogs() {
+    try {
+      const val = Number(localStorage.getItem("as_max_logs"));
+      if (Number.isInteger(val) && val >= 10 && val <= 500) return val;
+    } catch {}
+    return DEFAULT_MAX_LOGS;
+  }
+  let maxTerminalLogs = getMaxTerminalLogs();
+
+  function getSavedNum(key, fallback, min, max) {
+    try {
+      const val = Number(localStorage.getItem(key));
+      if (Number.isFinite(val) && val >= min && val <= max) return Math.round(val);
+    } catch {}
+    return fallback;
+  }
+  function getSavedBool(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+    } catch {}
+    return fallback;
+  }
+
+  let sidebarWidth = getSavedNum("as_sidebar_width", 195, 140, 340);
+  let sidebarCollapsed = getSavedBool("as_sidebar_collapsed", false);
+  let filesOpen = getSavedBool("as_files_open", true);
+  let filesDock = (() => {
+    try {
+      const v = localStorage.getItem("as_files_dock");
+      if (v === "bottom" || v === "side") return v;
+    } catch {}
+    return "side";
+  })();
+  let filesWidth = getSavedNum("as_files_width", 320, 220, 560);
+  let filesHeight = getSavedNum("as_files_height", 230, 150, 460);
+
   const existingRoot = document.getElementById(ROOT_ID);
   let wasModalOpen = false;
   if (existingRoot) {
@@ -388,6 +710,7 @@
 
   const icons = {
     terminal: '<path d="m4 6 6 6-6 6m9 0h7"/>',
+    sidebar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>',
     search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
     user: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/>',
     key: '<circle cx="8" cy="9" r="4"/><path d="m11 12 8 8 2-2-2-2 1-1"/>',
@@ -395,87 +718,158 @@
     check: '<path d="m4.5 12 5 5 10-10"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v6h-6"/>',
     history: '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-4v4l3 2"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.5 2.4 1.6.9 2.3-.8 2 3.5-1.8 1.6v1.8l1.8 1.6-2 3.5-2.3-.8-1.6.9L14 20h-4l-.5-2.4-1.6-.9-2.3.8-2-3.5 1.8-1.6v-1.8L3.6 9l2-3.5 2.3.8 1.6-.9z"/>',
+    send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
+    upload: '<path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
+    download: '<path d="M12 4v12m0 0-4-4m4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+    up: '<path d="m18 15-6-6-6 6"/>',
+    dockSide: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    dockBottom: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/>',
+    bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>',
+    edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    sync: '<path d="M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M20 12a8 8 0 0 1-14 5.3M6 21v-4h4"/>',
   };
   const icon = (name) => `<svg class="as-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+    stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[name] || ""}</svg>`;
 
   const root = document.createElement("div");
   root.id = ROOT_ID;
   root.dataset.version = PANEL_VERSION;
+  root.style.setProperty("--sidebar-w", sidebarWidth + "px");
+  root.style.setProperty("--files-w", filesWidth + "px");
+  root.style.setProperty("--files-h", filesHeight + "px");
+
   root.innerHTML = `
-    <dialog class="as-panel" data-panel aria-labelledby="agy-ssh-title">
+    <dialog class="as-panel" data-panel aria-labelledby="agy-ssh-title"
+      data-sidebar-collapsed="${sidebarCollapsed}" data-files-dock="${filesDock}">
       <header class="as-top">
-        <h2 id="agy-ssh-title"><span class="as-brand-icon">${icon("terminal")}</span>SSH 管理</h2>
-        <div class="as-actions">
+        <div class="as-top-left">
+          <button class="as-btn as-quiet as-icon-button" type="button" data-toggle-sidebar
+            aria-label="折叠或展开服务器列表" title="折叠 / 展开左侧服务器列表"
+            data-active="${!sidebarCollapsed}">${icon("sidebar")}</button>
+          <h2 id="agy-ssh-title"><span class="as-brand-icon">${icon("terminal")}</span>SSH 终端管理器</h2>
+          <div class="as-active-pill" data-active-pill>
+            <span class="as-server-state" data-active-dot></span>
+            <strong class="as-workspace-name" id="agy-ssh-target" data-host>未选择主机</strong>
+            <span class="as-address" data-address hidden></span>
+          </div>
           <span class="as-service" data-api role="status" hidden></span>
-          <button class="as-btn as-quiet" type="button" data-refresh>刷新</button>
-          <button class="as-btn as-quiet as-icon-button" type="button" data-close aria-label="关闭 SSH 管理" autofocus>${icon("close")}</button>
+        </div>
+        <div class="as-top-right">
+          <div class="as-action-group" data-server-actions hidden>
+            <button class="as-btn as-quiet" type="button" data-test-conn title="测试当前服务器 SSH 连接">${icon("bolt")}测试连接</button>
+            <button class="as-btn as-quiet" type="button" data-edit title="编辑当前服务器配置">${icon("edit")}编辑</button>
+            <button class="as-btn as-quiet" type="button" data-creds title="管理已保存的账号密码与密钥凭据">${icon("key")}凭据</button>
+          </div>
+          <div class="as-action-group">
+            <button class="as-btn as-quiet" type="button" data-toggle-files
+              data-active="${filesOpen}" title="打开 / 关闭远程文件管理器">${icon("folder")}文件面板</button>
+            <button class="as-btn as-quiet as-icon-button" type="button" data-toggle-dock
+              title="切换文件面板停靠位置（右侧边栏 / 底部边栏）">${filesDock === "bottom" ? icon("dockBottom") : icon("dockSide")}</button>
+          </div>
+          <button class="as-btn as-quiet as-icon-button" type="button" data-close aria-label="关闭 SSH 管理" title="关闭面板" autofocus>${icon("close")}</button>
         </div>
       </header>
       <div class="as-body">
-        <section class="as-sidebar" aria-labelledby="agy-ssh-servers">
+        <section class="as-sidebar" data-sidebar aria-labelledby="agy-ssh-servers">
           <header class="as-sidebar-head">
             <h3 id="agy-ssh-servers">服务器 <span class="as-count" data-count></span></h3>
-            <button class="as-btn" type="button" data-add-srv aria-label="添加服务器">${icon("plus")}添加</button>
+            <div class="as-sidebar-tools">
+              <button class="as-btn as-xs as-primary" type="button" data-add-srv aria-label="添加服务器" title="添加新服务器">${icon("plus")}新建</button>
+              <button class="as-btn as-xs as-quiet as-icon-button" type="button" data-refresh aria-label="刷新列表" title="刷新服务器列表">${icon("refresh")}</button>
+            </div>
           </header>
           <label class="as-filter" data-filter hidden>${icon("search")}<input type="search" class="no-focus-ring" data-search
-            aria-label="按名称、地址或分组搜索服务器" placeholder="搜索服务器" autocomplete="off"></label>
+            aria-label="按名称、地址或分组搜索服务器" placeholder="搜索主机…" autocomplete="off"></label>
           <div class="as-servers" data-srvlist></div>
         </section>
-        <section class="as-workspace" aria-labelledby="agy-ssh-target">
-          <header class="as-workspace-head">
-            <div class="as-target">
-              <h3 class="as-workspace-name" id="agy-ssh-target" data-host></h3>
-              <span class="as-address" data-address hidden></span>
+        <div class="as-sidebar-resizer" data-sidebar-resizer title="拖动调整服务器列表宽度（双击重置）"></div>
+        <section class="as-workspace" data-workspace aria-labelledby="agy-ssh-target">
+          <div class="as-banners">
+            <div class="as-warning" data-host-key hidden>
+              <span>主机指纹验证失败。请确认远程主机指纹变更安全后再更新。</span>
+              <button class="as-btn as-xs" type="button" data-update-key>更新主机指纹</button>
             </div>
-            <div class="as-actions" data-server-actions hidden>
-              <button class="as-btn" type="button" data-edit aria-label="编辑服务器">编辑</button>
-            </div>
-          </header>
-          <div class="as-warning" data-host-key hidden>
-            <span>主机指纹验证失败。确认指纹变更后再更新。</span>
-            <button class="as-btn" type="button" data-update-key>更新主机指纹</button>
-          </div>
-          <div class="as-credential-offer" data-credential-offer aria-label="保存登录凭据" role="group" hidden>
-            <div>
-              <strong>连接成功。保存这组登录凭据？</strong>
-              <p class="as-hint">仅本次使用的凭据会在关闭面板后清除。</p>
-            </div>
-            <div class="as-actions">
-              <button class="as-btn" type="button" data-use-once>仅本次使用</button>
-              <button class="as-btn as-primary" type="button" data-save-credential>保存凭据</button>
+            <div class="as-credential-offer" data-credential-offer aria-label="保存登录凭据" role="group" hidden>
+              <div>
+                <strong>连接成功，是否保存这组登录凭据？</strong>
+                <p class="as-hint">仅本次使用的凭据会在关闭面板后自动清除。</p>
+              </div>
+              <div class="as-actions">
+                <button class="as-btn as-xs" type="button" data-use-once>仅本次使用</button>
+                <button class="as-btn as-xs as-primary" type="button" data-save-credential>保存凭据</button>
+              </div>
             </div>
           </div>
-          <section class="as-terminal" aria-label="SSH 终端">
-            <header class="as-console-head">
-              <div class="as-console-title-group">
-                <span class="as-term-dot-badge">●</span>
-                <strong data-console-title>SSH 终端</strong>
-                <span class="as-term-cwd-badge" data-cwd-badge hidden>~</span>
+
+          <div class="as-workbench" data-workbench>
+            <section class="as-terminal" aria-label="SSH 终端">
+              <header class="as-console-head">
+                <div class="as-console-title-group">
+                  <span class="as-term-dot-badge">✦</span>
+                  <strong data-console-title>SSH 终端</strong>
+                  <span class="as-term-cwd-badge" data-cwd-badge title="点击在文件管理器中打开此目录" hidden>~</span>
+                </div>
+                <div class="as-console-meta">
+                  <span data-status role="status"></span>
+                  <details class="as-history" data-history hidden>
+                    <summary class="as-term-tool-btn" title="最近执行的命令历史">${icon("history")}历史命令</summary>
+                    <div class="as-history-list" data-hist></div>
+                  </details>
+                  <span class="as-term-limit" data-term-limit title="消息保留上限 ${maxTerminalLogs} 条，点击可修改">上限 ${maxTerminalLogs}</span>
+                  <button class="as-term-tool-btn" type="button" data-clear-term title="清空终端屏幕">清屏</button>
+                </div>
+              </header>
+              <div class="as-output" data-out role="log" aria-label="终端输出" tabindex="0"></div>
+              <form class="as-command" data-command>
+                <div class="as-prompt" data-prompt aria-hidden="true"><span class="as-p-user">user@host</span><span class="as-p-sep">:</span><span class="as-p-path">~</span><span class="as-p-char">$</span></div>
+                <input class="no-focus-ring as-cmd-input" data-input aria-label="SSH 命令" placeholder="输入远程命令并按回车执行…" autocomplete="off" spellcheck="false" disabled>
+                <button class="as-btn as-primary as-icon-button as-cmd-run" type="submit" data-run disabled aria-label="发送" title="执行命令">${icon("send")}</button>
+              </form>
+            </section>
+
+            <div class="as-files-resizer" data-files-resizer ${filesOpen ? "" : "hidden"} title="拖动调整文件管理器大小"></div>
+
+            <aside class="as-files-pane" data-file-explorer aria-label="远程文件管理器" ${filesOpen ? "" : "hidden"}>
+              <header class="as-files-head">
+                <div class="as-files-title">
+                  ${icon("folder")}
+                  <span>远程文件管理器</span>
+                </div>
+                <div class="as-files-toolbar">
+                  <button class="as-btn as-xs as-primary" type="button" data-file-upload-btn title="选择本地文件上传（也支持直接拖拽文件到此区域）">${icon("upload")}上传文件</button>
+                  <input type="file" multiple data-file-input hidden>
+                  <button class="as-btn as-xs as-quiet as-icon-button" type="button" data-file-mkdir title="新建文件夹">${icon("folderPlus")}</button>
+                  <button class="as-btn as-xs as-quiet as-icon-button" type="button" data-file-sync-cwd title="同步到终端当前工作目录 (CWD)">${icon("sync")}</button>
+                  <button class="as-btn as-xs as-quiet as-icon-button" type="button" data-file-refresh title="刷新当前目录">${icon("refresh")}</button>
+                </div>
+              </header>
+              <div class="as-files-pathbar">
+                <button class="as-btn as-xs as-quiet as-icon-button" type="button" data-file-up title="返回上级目录 (..)">${icon("up")}</button>
+                <input type="text" class="no-focus-ring as-file-path-input" data-file-path value="~" aria-label="远程目录路径" placeholder="输入远程路径回车跳转…" spellcheck="false">
               </div>
-              <div class="as-console-meta">
-                <span data-status role="status"></span>
-                <button class="as-btn as-quiet as-term-clear-btn" type="button" data-clear-term title="清空终端屏幕">清屏</button>
+              <div class="as-file-list" data-file-list role="list">
+                <p class="as-empty">选择并连接服务器后浏览文件</p>
               </div>
-            </header>
-            <div class="as-output" data-out role="log" aria-label="终端输出" tabindex="0"></div>
-            <form class="as-command" data-command>
-              <div class="as-prompt" data-prompt aria-hidden="true"><span class="as-p-user">user@host</span><span class="as-p-sep">:</span><span class="as-p-path">~</span><span class="as-p-char">$</span></div>
-              <input class="no-focus-ring as-cmd-input" data-input aria-label="SSH 命令" placeholder="" autocomplete="off" spellcheck="false" disabled>
-              <button class="as-btn as-primary as-cmd-run" type="submit" data-run disabled>执行</button>
-            </form>
-          </section>
-          <footer class="as-terminal-footer">
-            <div class="as-actions">
-              <details class="as-history" data-history hidden>
-                <summary class="as-btn as-quiet">${icon("history")}命令历史</summary>
-                <div class="as-history-list" data-hist></div>
-              </details>
-              <button class="as-btn as-quiet" type="button" data-creds>${icon("settings")}设置</button>
-            </div>
-          </footer>
+              <footer class="as-files-footer">
+                <span data-file-summary>准备就绪</span>
+                <span class="as-drop-hint">${icon("upload")}支持拖拽文件上传</span>
+              </footer>
+            </aside>
+          </div>
+
+          <div class="as-drop-overlay" data-drop-overlay hidden>
+            <div class="as-drop-overlay-icon">${icon("upload")}</div>
+            <strong>释放鼠标上传文件至当前目录</strong>
+            <span data-drop-target-dir>~</span>
+          </div>
+          <div class="as-upload-toast" data-upload-toast hidden></div>
         </section>
       </div>
     </dialog>
@@ -502,6 +896,7 @@
   const addBtn = $("[data-add-srv]");
   const runBtn = $("[data-run]");
   const editBtn = $("[data-edit]");
+  const testConnBtn = $("[data-test-conn]");
   const refreshBtn = $("[data-refresh]");
   const saveCredentialBtn = $("[data-save-credential]");
   const useOnceBtn = $("[data-use-once]");
@@ -513,11 +908,35 @@
   const dlgCancel = $("[data-dlg-cancel]");
   const deleteServerBtn = $("[data-delete-server]");
 
+  /* Layout & File Explorer elements */
+  const toggleSidebarBtn = $("[data-toggle-sidebar]");
+  const sidebarResizer = $("[data-sidebar-resizer]");
+  const toggleFilesBtn = $("[data-toggle-files]");
+  const toggleDockBtn = $("[data-toggle-dock]");
+  const filesResizer = $("[data-files-resizer]");
+  const fileExplorer = $("[data-file-explorer]");
+  const filePathInput = $("[data-file-path]");
+  const fileListEl = $("[data-file-list]");
+  const fileSummaryEl = $("[data-file-summary]");
+  const fileUploadBtn = $("[data-file-upload-btn]");
+  const fileInputEl = $("[data-file-input]");
+  const fileMkdirBtn = $("[data-file-mkdir]");
+  const fileSyncCwdBtn = $("[data-file-sync-cwd]");
+  const fileRefreshBtn = $("[data-file-refresh]");
+  const fileUpBtn = $("[data-file-up]");
+  const dropOverlay = $("[data-drop-overlay]");
+  const dropTargetDir = $("[data-drop-target-dir]");
+  const uploadToast = $("[data-upload-toast]");
+  const workspaceEl = $("[data-workspace]");
+
   let servers = [], credentials = [], current = null;
   let serviceAvailable = false, activity = "", saveDialog = null;
   let logPollTimer = null, lastSyncServer = null, lastSyncTimestamp = 0;
   const renderedLogIds = new Set();
   let currentServerUser = "user", currentServerHost = "host", currentServerCwd = "~";
+  let currentFileDir = "~", fileItems = [], filesLoading = false, lastFileServer = null;
+  let toastTimer = null;
+
   const terminals = new Map();
   const connectionResults = new Map();
   const sessionCredentials = new Map();
@@ -540,6 +959,129 @@
     if (!result.ok) throw new Error(result.error || "本地服务返回错误");
     return result;
   }
+
+  function showToast(text, state = "info", durationMs = 3200) {
+    if (toastTimer) clearTimeout(toastTimer);
+    uploadToast.textContent = text;
+    uploadToast.dataset.state = state;
+    uploadToast.hidden = false;
+    if (durationMs > 0) {
+      toastTimer = setTimeout(() => {
+        uploadToast.hidden = true;
+      }, durationMs);
+    }
+  }
+
+  /* ---- Sidebar Collapse & Drag Resize ---- */
+  function setSidebarCollapsed(collapsed) {
+    sidebarCollapsed = Boolean(collapsed);
+    panel.dataset.sidebarCollapsed = String(sidebarCollapsed);
+    toggleSidebarBtn.dataset.active = String(!sidebarCollapsed);
+    try { localStorage.setItem("as_sidebar_collapsed", String(sidebarCollapsed)); } catch {}
+  }
+
+  toggleSidebarBtn.addEventListener("click", () => {
+    setSidebarCollapsed(!sidebarCollapsed);
+  });
+
+  sidebarResizer.addEventListener("dblclick", () => {
+    sidebarWidth = 195;
+    root.style.setProperty("--sidebar-w", sidebarWidth + "px");
+    try { localStorage.setItem("as_sidebar_width", String(sidebarWidth)); } catch {}
+  });
+
+  sidebarResizer.addEventListener("pointerdown", (e) => {
+    if (sidebarCollapsed) return;
+    e.preventDefault();
+    sidebarResizer.setAttribute("data-dragging", "true");
+    panel.dataset.resizing = "true";
+    sidebarResizer.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+
+    const onMove = (ev) => {
+      const next = Math.max(140, Math.min(340, Math.round(startW + (ev.clientX - startX))));
+      sidebarWidth = next;
+      root.style.setProperty("--sidebar-w", next + "px");
+    };
+    const onUp = () => {
+      sidebarResizer.removeAttribute("data-dragging");
+      delete panel.dataset.resizing;
+      try { localStorage.setItem("as_sidebar_width", String(sidebarWidth)); } catch {}
+      sidebarResizer.removeEventListener("pointermove", onMove);
+      sidebarResizer.removeEventListener("pointerup", onUp);
+      sidebarResizer.removeEventListener("pointercancel", onUp);
+    };
+    sidebarResizer.addEventListener("pointermove", onMove);
+    sidebarResizer.addEventListener("pointerup", onUp);
+    sidebarResizer.addEventListener("pointercancel", onUp);
+  });
+
+  /* ---- File Explorer Toggle, Dock Mode & Resize ---- */
+  function setFilesOpen(openState) {
+    filesOpen = Boolean(openState);
+    fileExplorer.hidden = !filesOpen;
+    filesResizer.hidden = !filesOpen;
+    toggleFilesBtn.dataset.active = String(filesOpen);
+    try { localStorage.setItem("as_files_open", String(filesOpen)); } catch {}
+    if (filesOpen && current) {
+      void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
+    }
+  }
+
+  function setFilesDock(dock) {
+    filesDock = dock === "bottom" ? "bottom" : "side";
+    panel.dataset.filesDock = filesDock;
+    toggleDockBtn.innerHTML = filesDock === "bottom" ? icon("dockBottom") : icon("dockSide");
+    toggleDockBtn.title = filesDock === "bottom"
+      ? "当前：底部停靠（点击切换为右侧停靠）"
+      : "当前：右侧停靠（点击切换为底部停靠）";
+    try { localStorage.setItem("as_files_dock", filesDock); } catch {}
+  }
+
+  toggleFilesBtn.addEventListener("click", () => setFilesOpen(!filesOpen));
+  toggleDockBtn.addEventListener("click", () => {
+    if (!filesOpen) setFilesOpen(true);
+    setFilesDock(filesDock === "side" ? "bottom" : "side");
+  });
+
+  filesResizer.addEventListener("pointerdown", (e) => {
+    if (!filesOpen) return;
+    e.preventDefault();
+    filesResizer.setAttribute("data-dragging", "true");
+    panel.dataset.resizing = "true";
+    filesResizer.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = filesWidth;
+    const startH = filesHeight;
+
+    const onMove = (ev) => {
+      if (filesDock === "side") {
+        const nextW = Math.max(220, Math.min(560, Math.round(startW - (ev.clientX - startX))));
+        filesWidth = nextW;
+        root.style.setProperty("--files-w", nextW + "px");
+      } else {
+        const nextH = Math.max(150, Math.min(460, Math.round(startH - (ev.clientY - startY))));
+        filesHeight = nextH;
+        root.style.setProperty("--files-h", nextH + "px");
+      }
+    };
+    const onUp = () => {
+      filesResizer.removeAttribute("data-dragging");
+      delete panel.dataset.resizing;
+      try {
+        localStorage.setItem("as_files_width", String(filesWidth));
+        localStorage.setItem("as_files_height", String(filesHeight));
+      } catch {}
+      filesResizer.removeEventListener("pointermove", onMove);
+      filesResizer.removeEventListener("pointerup", onUp);
+      filesResizer.removeEventListener("pointercancel", onUp);
+    };
+    filesResizer.addEventListener("pointermove", onMove);
+    filesResizer.addEventListener("pointerup", onUp);
+    filesResizer.addEventListener("pointercancel", onUp);
+  });
 
   function serverAddress(server) {
     const hostname = server.hostname || server.name;
@@ -590,8 +1132,8 @@
     $("[data-filter]").hidden = !servers.length;
     if (!servers.length) {
       const message = serviceAvailable
-        ? "<strong>还没有服务器</strong>点击「添加」配置 SSH 主机。"
-        : "<strong>无法加载服务器</strong>确认本地服务已启动后，点击「刷新」。";
+        ? "<strong>还没有服务器</strong>点击上方「新建」配置 SSH 主机。"
+        : "<strong>无法加载服务器</strong>确认本地服务已启动后点击刷新。";
       srvList.innerHTML = '<p class="as-empty">' + message + "</p>";
       return;
     }
@@ -615,11 +1157,11 @@
       return heading + list.map((server) => {
         const address = esc(serverAddress(server));
         return `<button class="as-server" type="button" data-name="${esc(server.name)}" aria-pressed="false">
+          <span class="as-server-state" role="img"></span>
           <span>
             <span class="as-server-name" title="${esc(server.name)}">${esc(server.name)}</span>
             <span class="as-server-address" title="${address}">${address}</span>
           </span>
-          <span class="as-server-state" role="img" hidden></span>
         </button>`;
       }).join("");
     }).join("");
@@ -630,11 +1172,16 @@
       const state = connectionResults.get(row.dataset.name)?.state;
       row.setAttribute("aria-pressed", String(current?.name === row.dataset.name));
       const dot = row.querySelector(".as-server-state");
-      dot.hidden = !state;
       dot.dataset.state = state || "";
-      dot.title = stateLabels[state] || "";
+      dot.title = stateLabels[state] || "未测试";
       dot.setAttribute("aria-label", dot.title);
     });
+    const activeDot = $("[data-active-dot]");
+    if (activeDot) {
+      const activeState = current ? connectionResults.get(current.name)?.state : "";
+      activeDot.dataset.state = activeState || "";
+      activeDot.title = stateLabels[activeState] || "";
+    }
   }
 
   function renderControls() {
@@ -642,9 +1189,9 @@
     const canManage = serviceAvailable && !activity && !refreshBtn.disabled;
     input.disabled = !canConnect;
     runBtn.disabled = !canConnect || !input.value.trim();
-    editBtn.disabled = !canManage;
+    editBtn.disabled = !canManage || !current;
+    if (testConnBtn) testConnBtn.disabled = !canConnect;
     addBtn.disabled = !canManage;
-    addBtn.classList.toggle("as-primary", canManage && !servers.length);
     $("[data-creds]").disabled = !canManage;
 
     const result = connectionResults.get(current?.name);
@@ -656,16 +1203,369 @@
     const status = $("[data-status]");
     status.dataset.state = activity ? "" : result?.state || "";
     status.textContent = activity || stateLabels[result?.state] || "";
+
+    const canBrowseFiles = serviceAvailable && !!current;
+    fileUploadBtn.disabled = !canBrowseFiles;
+    fileMkdirBtn.disabled = !canBrowseFiles;
+    fileSyncCwdBtn.disabled = !canBrowseFiles;
+    fileRefreshBtn.disabled = !canBrowseFiles || filesLoading;
+    fileUpBtn.disabled = !canBrowseFiles || filesLoading;
+    filePathInput.disabled = !canBrowseFiles;
+  }
+
+  /* ---- Remote File Browser & Drag-and-Drop Upload ---- */
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, "") + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  }
+
+  function joinRemotePath(base, name) {
+    const b = (base || "~").trim().replace(/\/+$/, "");
+    if (!b || b === "/") return "/" + name.replace(/^\/+/, "");
+    return b + "/" + name.replace(/^\/+/, "");
+  }
+
+  function parentRemotePath(p) {
+    const clean = (p || "~").trim().replace(/\/+$/, "");
+    if (!clean || clean === "/" || clean === "~" || clean === ".") return "/";
+    const idx = clean.lastIndexOf("/");
+    if (idx <= 0) return "/";
+    return clean.slice(0, idx);
+  }
+
+  function fileCredentialPayload(serverName) {
+    const base = connectionBody(serverName);
+    const draft = sessionCredentials.get(serverName);
+    if (draft) {
+      return { ...base, credential: { username: draft.username, password: draft.password, hostname: draft.hostname, port: draft.port } };
+    }
+    return base;
+  }
+
+  async function loadRemoteFiles(targetPath) {
+    if (!current || !serviceAvailable) {
+      fileListEl.innerHTML = '<p class="as-empty">未选择服务器</p>';
+      fileSummaryEl.textContent = "未连接";
+      return;
+    }
+    const srvName = current.name;
+    const reqPath = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")).trim() || "~";
+    filesLoading = true;
+    renderControls();
+    fileSummaryEl.textContent = "正在加载目录…";
+
+    try {
+      let res = await api("/api/files/list", {
+        method: "POST",
+        body: { ...fileCredentialPayload(srvName), path: reqPath },
+      }).catch(() => null);
+
+      if (!res || res.error === "Not found" || res.status === 404) {
+        res = await api(`/api/files?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(reqPath)}`);
+      }
+      if (!res || !res.ok) {
+        throw new Error(res?.error || "无法读取远程目录");
+      }
+
+      if (current?.name !== srvName) return;
+      currentFileDir = res.path || reqPath;
+      lastFileServer = srvName;
+      filePathInput.value = currentFileDir;
+      dropTargetDir.textContent = currentFileDir;
+      fileItems = Array.isArray(res.items) ? res.items : (Array.isArray(res.files) ? res.files : []);
+      renderFileList();
+    } catch (err) {
+      if (current?.name === srvName) {
+        fileListEl.innerHTML = `<p class="as-empty"><strong>读取目录失败</strong>${esc(err.message)}</p>`;
+        fileSummaryEl.textContent = "加载失败";
+      }
+    } finally {
+      filesLoading = false;
+      renderControls();
+    }
+  }
+
+  function renderFileList() {
+    const rows = [];
+    if (currentFileDir && currentFileDir !== "/") {
+      rows.push(`
+        <div class="as-file-row" role="listitem" data-type="dir" data-nav-parent="true" title="返回上级目录">
+          <span class="as-file-ic">${icon("folder")}</span>
+          <span class="as-file-name">..</span>
+          <span class="as-file-meta">上级目录</span>
+          <span class="as-file-actions"></span>
+        </div>
+      `);
+    }
+
+    let dirCount = 0;
+    let fileCount = 0;
+    for (const item of fileItems) {
+      if (!item || item.name === "." || item.name === "..") continue;
+      const isDir = item.type === "dir" || item.type === "directory" || item.isDirectory;
+      if (isDir) dirCount++;
+      else fileCount++;
+      const fullPath = item.path || joinRemotePath(currentFileDir, item.name);
+      const sizeText = isDir ? "目录" : formatBytes(item.size);
+      const titleInfo = [item.name, item.permissions || "", item.mtime || ""].filter(Boolean).join(" · ");
+
+      rows.push(`
+        <div class="as-file-row" role="listitem" data-type="${isDir ? "dir" : "file"}"
+          data-item-name="${esc(item.name)}" data-item-path="${esc(fullPath)}" title="${esc(titleInfo)}">
+          <span class="as-file-ic">${isDir ? icon("folder") : icon("file")}</span>
+          <span class="as-file-name">${esc(item.name)}</span>
+          <span class="as-file-meta">${esc(sizeText)}</span>
+          <span class="as-file-actions">
+            ${!isDir ? `<button class="as-btn as-xs as-quiet as-icon-button" type="button" data-file-download="${esc(fullPath)}" data-file-dlname="${esc(item.name)}" title="下载 ${esc(item.name)}">${icon("download")}</button>` : ""}
+            <button class="as-btn as-xs as-quiet as-danger as-icon-button" type="button" data-file-delete="${esc(fullPath)}" data-file-delname="${esc(item.name)}" title="删除 ${esc(item.name)}">${icon("trash")}</button>
+          </span>
+        </div>
+      `);
+    }
+
+    if (!rows.length) {
+      fileListEl.innerHTML = '<p class="as-empty">当前目录为空（可拖拽文件至此上传）</p>';
+    } else {
+      fileListEl.innerHTML = rows.join("");
+    }
+    fileSummaryEl.textContent = `${dirCount} 个文件夹, ${fileCount} 个文件`;
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const commaIdx = result.indexOf(",");
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error("读取本地文件失败: " + file.name));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadFiles(fileList) {
+    if (!current || !serviceAvailable || !fileList?.length) return;
+    const files = Array.from(fileList);
+    const srvName = current.name;
+    const remoteDir = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+
+    if (!filesOpen) setFilesOpen(true);
+
+    let successCount = 0;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      showToast(`正在上传 (${i + 1}/${files.length}): ${file.name}…`, "info", 0);
+      try {
+        const contentBase64 = await readFileAsBase64(file);
+        const res = await api("/api/files/upload", {
+          method: "POST",
+          body: {
+            ...fileCredentialPayload(srvName),
+            server: srvName,
+            remoteDir,
+            path: remoteDir,
+            filename: file.name,
+            contentBase64,
+          },
+        });
+        if (!res.ok) throw new Error(res.error || "上传失败");
+        successCount++;
+        log(srvName, `✦ 已上传文件 ${file.name} -> ${res.remotePath || joinRemotePath(remoteDir, file.name)} (${formatBytes(file.size)})`, "as-line-ok");
+      } catch (err) {
+        showToast(`上传 ${file.name} 失败: ${err.message}`, "error", 4500);
+        log(srvName, `上传 ${file.name} 失败：${err.message}`, "as-line-err");
+      }
+    }
+
+    if (successCount > 0) {
+      showToast(`已成功上传 ${successCount} 个文件至 ${remoteDir}`, "ok", 3500);
+      await loadRemoteFiles(remoteDir);
+    }
+  }
+
+  async function downloadRemoteFile(remotePath, filename) {
+    if (!current || !serviceAvailable) return;
+    const srvName = current.name;
+    showToast(`正在下载 ${filename}…`, "info", 0);
+    try {
+      let res = await api("/api/files/download", {
+        method: "POST",
+        body: { ...fileCredentialPayload(srvName), path: remotePath },
+      }).catch(() => null);
+      if (!res || res.error === "Not found" || res.status === 404) {
+        res = await api("/api/files/read", {
+          method: "POST",
+          body: { ...fileCredentialPayload(srvName), path: remotePath },
+        }).catch(() => null);
+      }
+      if (!res || res.error === "Not found" || res.status === 404) {
+        res = await api(`/api/files/download?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(remotePath)}`);
+      }
+      if (!res || !res.ok || !res.contentBase64) {
+        throw new Error(res?.error || "下载文件失败");
+      }
+      const link = document.createElement("a");
+      link.href = "data:application/octet-stream;base64," + res.contentBase64;
+      link.download = res.filename || filename || "download";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast(`已下载 ${filename}`, "ok", 2800);
+    } catch (err) {
+      showToast(`下载失败: ${err.message}`, "error", 4200);
+    }
+  }
+
+  function promptNewFolder() {
+    if (!current || !serviceAvailable) return;
+    const srvName = current.name;
+    const baseDir = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+    const fields = `
+      <label class="as-field">新建文件夹名称
+        <input class="no-focus-ring" name="folder_name" required placeholder="例如 logs 或 deploy" autocomplete="off">
+        <span class="as-hint">将在 ${esc(baseDir)} 下创建</span>
+      </label>
+    `;
+    openDialog("新建远程文件夹", fields, async (form) => {
+      const name = (form.get("folder_name") || "").trim();
+      if (!name) throw new Error("请输入文件夹名称");
+      await request("/api/files/mkdir", {
+        method: "POST",
+        body: { ...fileCredentialPayload(srvName), path: baseDir, name },
+      });
+      showToast(`已创建文件夹 ${name}`, "ok", 2600);
+      await loadRemoteFiles(baseDir);
+    }, { confirmLabel: "创建" });
+  }
+
+  function confirmDeleteRemoteItem(remotePath, itemName) {
+    if (!current || !serviceAvailable) return;
+    const srvName = current.name;
+    showConfirm("删除远程文件/目录", `确定要删除远程路径「${remotePath}」吗？此操作不可撤销。`, async () => {
+      await request("/api/files/delete", {
+        method: "POST",
+        body: { ...fileCredentialPayload(srvName), path: remotePath },
+      });
+      showToast(`已删除 ${itemName}`, "ok", 2600);
+      await loadRemoteFiles(currentFileDir);
+    });
+  }
+
+  /* File Explorer Events */
+  fileUploadBtn.addEventListener("click", () => {
+    if (!current || !serviceAvailable) return;
+    fileInputEl.value = "";
+    fileInputEl.click();
+  });
+  fileInputEl.addEventListener("change", () => {
+    if (fileInputEl.files?.length) {
+      void uploadFiles(fileInputEl.files);
+    }
+  });
+  fileMkdirBtn.addEventListener("click", promptNewFolder);
+  fileRefreshBtn.addEventListener("click", () => {
+    void loadRemoteFiles(filePathInput.value || currentFileDir || currentServerCwd || "~");
+  });
+  fileSyncCwdBtn.addEventListener("click", () => {
+    const cwd = currentServerCwd || "~";
+    filePathInput.value = cwd;
+    void loadRemoteFiles(cwd);
+  });
+  fileUpBtn.addEventListener("click", () => {
+    const up = parentRemotePath(filePathInput.value || currentFileDir);
+    filePathInput.value = up;
+    void loadRemoteFiles(up);
+  });
+  filePathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void loadRemoteFiles(filePathInput.value.trim() || "~");
+    }
+  });
+  fileListEl.addEventListener("click", (e) => {
+    const dlBtn = e.target.closest("[data-file-download]");
+    if (dlBtn) {
+      e.stopPropagation();
+      void downloadRemoteFile(dlBtn.dataset.fileDownload, dlBtn.dataset.fileDlname);
+      return;
+    }
+    const delBtn = e.target.closest("[data-file-delete]");
+    if (delBtn) {
+      e.stopPropagation();
+      confirmDeleteRemoteItem(delBtn.dataset.fileDelete, delBtn.dataset.fileDelname);
+      return;
+    }
+    const row = e.target.closest(".as-file-row");
+    if (!row) return;
+    if (row.hasAttribute("data-nav-parent")) {
+      const up = parentRemotePath(currentFileDir);
+      void loadRemoteFiles(up);
+      return;
+    }
+    if (row.dataset.type === "dir" && row.dataset.itemPath) {
+      void loadRemoteFiles(row.dataset.itemPath);
+    }
+  });
+
+  /* Drag and Drop File Upload over Workspace / File Explorer */
+  let dragDepth = 0;
+  function hasDraggedFiles(e) {
+    return e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files");
+  }
+  workspaceEl.addEventListener("dragenter", (e) => {
+    if (!current || !serviceAvailable || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    dropTargetDir.textContent = (filePathInput.value || currentFileDir || currentServerCwd || "~").trim() || "~";
+    dropOverlay.hidden = false;
+  });
+  workspaceEl.addEventListener("dragover", (e) => {
+    if (!current || !serviceAvailable || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  workspaceEl.addEventListener("dragleave", (e) => {
+    if (!hasDraggedFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      dropOverlay.hidden = true;
+    }
+  });
+  workspaceEl.addEventListener("drop", (e) => {
+    dragDepth = 0;
+    dropOverlay.hidden = true;
+    if (!current || !serviceAvailable) return;
+    const files = e.dataTransfer?.files;
+    if (files?.length) {
+      e.preventDefault();
+      void uploadFiles(files);
+    }
+  });
+
+  /* Clicking CWD badge opens/syncs File Browser to that CWD */
+  const cwdBadgeEl = $("[data-cwd-badge]");
+  if (cwdBadgeEl) {
+    cwdBadgeEl.addEventListener("click", () => {
+      if (!filesOpen) setFilesOpen(true);
+      const cwd = currentServerCwd || "~";
+      filePathInput.value = cwd;
+      void loadRemoteFiles(cwd);
+    });
   }
 
   function ansiToHtml(text) {
     if (!text) return "";
     let s = esc(text);
     const colorMap = {
-      "30": "#484f58", "31": "#f85149", "32": "#3fb950", "33": "#d29922",
-      "34": "#58a6ff", "35": "#bc8cff", "36": "#39c5cf", "37": "#b1bac4",
-      "90": "#6e7681", "91": "#ff7b72", "92": "#56d364", "93": "#e3b341",
-      "94": "#79c0ff", "95": "#d2a8ff", "96": "#56d4dd", "97": "#f0f6fc",
+      "30": "#484f58", "31": "#f87171", "32": "#34d399", "33": "#f59e0B",
+      "34": "#7c8bff", "35": "#c882f5", "36": "#38bdf8", "37": "#c9d1d9",
+      "90": "#6e7681", "91": "#fca5a5", "92": "#6ee7b7", "93": "#fcd34d",
+      "94": "#93c5fd", "95": "#d8b4fe", "96": "#67e8f9", "97": "#f8fafc",
     };
     s = s.replace(/\x1b\[([0-9;]+)m/g, (_, code) => {
       if (code === "0" || code === "00") return "</span>";
@@ -719,13 +1619,14 @@
     const welcome = document.createElement("div");
     welcome.className = "as-term-welcome";
     welcome.innerHTML = `
-      <div class="as-term-welcome-title">已连接到 <strong class="as-p-user">${esc(user)}@${esc(host)}</strong> (持久化会话就绪)</div>
-      <div class="as-term-welcome-desc">全域同步已启用：Antigravity（MCP 工具）及面板执行的所有命令与输出均实时保留在此。</div>
+      <div class="as-term-welcome-title">✦ 已连接到 <strong class="as-p-user">${esc(user)}@${esc(host)}</strong> (持久化会话就绪)</div>
+      <div class="as-term-welcome-desc">全域同步已启用：Antigravity（MCP 工具）及面板执行的所有命令与远程文件操作均实时同步。</div>
     `;
     return welcome;
   }
 
   function updateInputPrompt(user, host, cwd) {
+    const prevCwd = currentServerCwd;
     if (user) currentServerUser = user;
     if (host) currentServerHost = host;
     if (cwd) currentServerCwd = cwd;
@@ -734,6 +1635,7 @@
     const promptEl = $("[data-prompt]");
     if (promptEl) {
       promptEl.innerHTML = `<span class="as-p-user">${esc(currentServerUser)}@${esc(currentServerHost)}</span><span class="as-p-sep">:</span><span class="as-p-path">${esc(currentServerCwd)}</span><span class="as-p-char">${char}</span>`;
+      promptEl.title = `${currentServerUser}@${currentServerHost}:${currentServerCwd}`;
     }
     const badge = $("[data-cwd-badge]");
     if (badge) {
@@ -743,6 +1645,11 @@
     const consoleTitle = $("[data-console-title]");
     if (consoleTitle) {
       consoleTitle.textContent = current ? `${current.name} 终端` : "SSH 终端";
+    }
+    if (filesOpen && current && (lastFileServer !== current.name || (cwd && cwd !== prevCwd && currentFileDir === prevCwd))) {
+      currentFileDir = currentServerCwd || "~";
+      filePathInput.value = currentFileDir;
+      void loadRemoteFiles(currentFileDir);
     }
   }
 
@@ -786,17 +1693,40 @@
             added = true;
           }
         }
-        if (added && isScrolledToBottom) {
-          out.scrollTop = out.scrollHeight;
+        if (added) {
+          trimTerminalLogs();
+          if (isScrolledToBottom) {
+            out.scrollTop = out.scrollHeight;
+          }
         }
       }
     } catch (e) {}
   }
 
+  function trimTerminalLogs() {
+    const entries = out.querySelectorAll(".as-log-entry");
+    if (entries.length <= maxTerminalLogs) return;
+    const toRemove = entries.length - maxTerminalLogs;
+    for (let i = 0; i < toRemove; i++) {
+      const el = entries[i];
+      if (el.dataset.id) renderedLogIds.delete(el.dataset.id);
+      el.remove();
+    }
+    const welcome = out.querySelector(".as-term-welcome");
+    if (welcome) welcome.remove();
+    let notice = out.querySelector(".as-term-trim-notice");
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.className = "as-term-trim-notice";
+      out.prepend(notice);
+    }
+    notice.textContent = `已达到消息上限（${maxTerminalLogs} 条），早期消息已自动清理`;
+  }
+
   function renderCurrent() {
     const host = $("[data-host]");
     const address = $("[data-address]");
-    host.textContent = current?.name || "终端";
+    host.textContent = current?.name || "未选择主机";
     host.title = current?.name || "";
     address.textContent = current ? serverAddress(current) : "";
     address.title = address.textContent;
@@ -804,10 +1734,18 @@
     $("[data-server-actions]").hidden = !current;
     const credUsername = sessionCredentials.get(current?.name)?.username ||
       credentials.find(({ id }) => id === current?.credentialId)?.username || current?.user || "user";
+    if (current && lastFileServer !== current.name) {
+      currentServerCwd = "~";
+      currentFileDir = "~";
+      filePathInput.value = "~";
+    }
     updateInputPrompt(credUsername, current?.hostname || current?.name || "host", currentServerCwd || "~");
     renderServerStates();
     renderControls();
     syncTerminalLogs();
+    if (filesOpen && current && panel.open && lastFileServer !== current.name) {
+      void loadRemoteFiles(currentFileDir);
+    }
   }
 
   function log(name, text, cls) {
@@ -815,9 +1753,10 @@
     const el = document.createElement("div");
     el.className = "as-log-entry " + (cls || "");
     el.style.fontSize = "12px";
-    el.style.opacity = "0.85";
+    el.style.opacity = "0.88";
     el.textContent = text;
     out.appendChild(el);
+    trimTerminalLogs();
     out.scrollTop = out.scrollHeight;
   }
 
@@ -1104,10 +2043,10 @@
           <strong>${esc(credential.username || credential.name)}</strong>
           <span class="as-hint">${credential.hasPassword ? "已保存密码" : "SSH 密钥"}</span>
         </div>
-        <button class="as-btn" type="button" data-edit-cred="${esc(credential.id)}">编辑</button>
-        <button class="as-btn as-danger as-quiet" type="button" data-delete-cred="${esc(credential.id)}">删除</button>
+        <button class="as-btn as-xs" type="button" data-edit-cred="${esc(credential.id)}">编辑</button>
+        <button class="as-btn as-xs as-danger as-quiet" type="button" data-delete-cred="${esc(credential.id)}">删除</button>
       </div>`).join("") : '<p class="as-hint">还没有保存的凭据。</p>';
-    openDialog("用户凭据", list + `
+    openDialog("SSH 凭据管理", list + `
       <button class="as-btn as-primary as-add-cred" type="button" data-add-cred>${icon("plus")}添加凭据</button>`, null);
   }
 
@@ -1212,6 +2151,9 @@
       await syncTerminalLogs();
       if (result.error) log(name, "错误：" + result.error, "as-line-err");
       await loadHistory();
+      if (filesOpen && current?.name === name) {
+        void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
+      }
     } catch (error) {
       log(name, "请求失败：" + error.message, "as-line-err");
     } finally {
@@ -1240,6 +2182,9 @@
     }
     renderServerStates();
     renderControls();
+    if (result.ok && filesOpen && current?.name === name) {
+      void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
+    }
   }
 
   async function updateHostKey() {
@@ -1270,6 +2215,9 @@
     setService("正在刷新…");
     try {
       await Promise.all([loadCredentials().then(() => loadServers()), loadHistory()]);
+      if (filesOpen && current) {
+        void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
+      }
     } finally {
       refreshBtn.disabled = false;
       renderControls();
@@ -1287,6 +2235,7 @@
     if (name !== current?.name) {
       current = servers.find((server) => server.name === name);
       input.value = "";
+      lastFileServer = null;
       renderCurrent();
       syncTerminalLogs(true);
     }
@@ -1310,6 +2259,30 @@
       }
     });
   }
+  const termLimitBtn = $("[data-term-limit]");
+  if (termLimitBtn) {
+    termLimitBtn.addEventListener("click", () => {
+      const formHtml = `
+        <div class="as-field">
+          <label for="as-limit-val">终端消息保留上限</label>
+          <input id="as-limit-val" name="max_logs" class="no-focus-ring as-input" type="number" min="10" max="500" value="${maxTerminalLogs}" required />
+          <p style="margin-top:6px;font-size:11px;color:var(--muted);line-height:1.4">达到上限后自动清除最早期消息，防止终端堆积过多导致界面卡顿（建议：30 ~ 200 条）。</p>
+        </div>
+      `;
+      openDialog("终端消息上限设置", formHtml, (fields) => {
+        const val = parseInt(fields.get("max_logs"), 10);
+        if (Number.isInteger(val) && val >= 10 && val <= 500) {
+          maxTerminalLogs = val;
+          try { localStorage.setItem("as_max_logs", String(val)); } catch {}
+          termLimitBtn.textContent = `上限 ${val}`;
+          termLimitBtn.title = `消息保留上限 ${val} 条，点击修改（达到上限后自动清理早期消息）`;
+          trimTerminalLogs();
+        } else {
+          throw new Error("请输入 10 到 500 之间的整数");
+        }
+      }, { confirmLabel: "确定" });
+    });
+  }
   $("[data-hist]").addEventListener("click", (event) => {
     const picked = event.target.closest("[data-cmd]");
     if (!picked || input.disabled) return;
@@ -1321,6 +2294,11 @@
   addBtn.addEventListener("click", () => showServerDialog(null));
   $("[data-creds]").addEventListener("click", showCredentials);
   editBtn.addEventListener("click", () => showServerDialog(current));
+  if (testConnBtn) {
+    testConnBtn.addEventListener("click", () => {
+      if (current) void testConnection(current.name);
+    });
+  }
   saveCredentialBtn.addEventListener("click", saveConnectedCredential);
   useOnceBtn.addEventListener("click", () => {
     const draft = sessionCredentials.get(current?.name);
@@ -1376,11 +2354,18 @@
     '<circle cx="6" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="6" cy="17" r="1" fill="currentColor" stroke="none"/>' +
     '<path d="M10 7h8M10 17h8"/></svg>';
   function mountMenuItem() {
-    if (document.getElementById(ITEM_ID)) return true;
     const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
     if (!nav) return false;
     let anchor = nav.querySelector('a[href="/customizations"]');
     if (!anchor) anchor = [...nav.querySelectorAll("a,button")].find((el) => /customizations/i.test(el.textContent || ""));
+    const existing = document.getElementById(ITEM_ID);
+    if (existing) {
+      if (anchor && anchor.parentElement === nav && existing.previousElementSibling !== anchor) {
+        anchor.insertAdjacentElement("afterend", existing);
+      }
+      return !!anchor;
+    }
+    if (!anchor && nav.children.length === 0) return false;
     const item = document.createElement("button");
     item.id = ITEM_ID; item.type = "button";
     item.className = anchor ? anchor.className :
@@ -1391,53 +2376,33 @@
     item.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); open(); });
     if (anchor && anchor.parentElement === nav) anchor.insertAdjacentElement("afterend", item);
     else nav.appendChild(item);
-    return true;
+    return !!anchor;
   }
   let tries = 0;
-  const timer = setInterval(() => { tries++; if (mountMenuItem() || tries > 40) clearInterval(timer); }, 400);
+  const timer = setInterval(() => {
+    tries++;
+    if (mountMenuItem() || tries > 40) clearInterval(timer);
+  }, 400);
+  const keepAliveTimer = setInterval(() => {
+    if (!document.getElementById(ITEM_ID)) mountMenuItem();
+  }, 2000);
   mountMenuItem();
 
-  let moScheduled = false;
-  const mo = new MutationObserver((mutations) => {
-    if (document.getElementById(ITEM_ID)) return;
-    let relevant = false;
-    for (let i = 0; i < mutations.length; i++) {
-      const m = mutations[i];
-      if (m.type === "childList") {
-        const t = m.target;
-        if (t && t.nodeType === 1 && t.closest && t.closest('aside, [data-testid="sidebar-navigation-items"]')) {
-          relevant = true;
-          break;
-        }
-        for (let j = 0; j < m.addedNodes.length; j++) {
-          const n = m.addedNodes[j];
-          if (n.nodeType === 1) {
-            if (n.id === ITEM_ID || n.tagName === "ASIDE" || n.getAttribute?.("data-testid") === "sidebar-navigation-items") {
-              relevant = true;
-              break;
-            }
-            if (n.querySelector && n.querySelector('[data-testid="sidebar-navigation-items"]')) {
-              relevant = true;
-              break;
-            }
-          }
-        }
-        if (relevant) break;
-      }
-    }
-    if (relevant && !moScheduled) {
-      moScheduled = true;
-      requestAnimationFrame(() => {
-        moScheduled = false;
-        mountMenuItem();
-      });
-    }
+  let moTimer = null;
+  const mo = new MutationObserver(() => {
+    if (document.getElementById(ITEM_ID) || moTimer) return;
+    moTimer = setTimeout(() => {
+      moTimer = null;
+      mountMenuItem();
+    }, 120);
   });
   mo.observe(document.body, { childList: true, subtree: true });
 
   window.__agy_ssh_cleanup = () => {
     try { mo.disconnect(); } catch (e) {}
     try { clearInterval(timer); } catch (e) {}
+    try { clearInterval(keepAliveTimer); } catch (e) {}
+    try { if (moTimer) clearTimeout(moTimer); } catch (e) {}
     try { if (logPollTimer) clearInterval(logPollTimer); } catch (e) {}
   };
   window.__agy_ssh_ver = PANEL_VERSION;
