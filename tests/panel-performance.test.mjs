@@ -107,7 +107,7 @@ test("hidden pages skip network polling and resume from the last committed curso
 function directoryHarness() {
   const pending = [];
   const ctx = vm.createContext({ current: { name: "A" }, serviceAvailable: true, filesLoading: false,
-    currentFileDir: "~", currentServerCwd: "~", fileListEl: {}, fileSummaryEl: {}, filePathInput: {}, dropTargetDir: {},
+    currentFileDir: "~", currentServerCwd: "~", fileListEl: {}, fileSummaryEl: {}, filePagination: {}, filePathInput: {}, dropTargetDir: {},
     fileCredentialPayload: () => ({}), renderControls() {}, renderFileList() {}, esc: String,
     api: (_url, opts) => new Promise((resolve) => pending.push({ path: opts.body.path, resolve })) });
   vm.runInContext(section("  let fileRequestGeneration", "  function renderFileList") + "this.load=loadRemoteFiles;", ctx);
