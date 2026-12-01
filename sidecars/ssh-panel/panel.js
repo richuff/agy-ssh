@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v17";
+  const PANEL_VERSION = "20261201-v18";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -2589,7 +2589,7 @@
     '<rect x="2" y="4" width="20" height="6" rx="2"/><rect x="2" y="14" width="20" height="6" rx="2"/>' +
     '<circle cx="6" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="6" cy="17" r="1" fill="currentColor" stroke="none"/>' +
     '<path d="M10 7h8M10 17h8"/></svg>';
-  function mountMenuItem() {
+  function performMenuMount() {
     const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
     if (!nav) return false;
     let anchor = nav.querySelector('a[href="/customizations"]');
@@ -2614,6 +2614,50 @@
     else nav.appendChild(item);
     return !!anchor;
   }
+  function mountMenuItem() {
+    const mounted = performMenuMount();
+    observeMenuMount();
+    return mounted;
+  }
+
+  function handleVisibilityChange() {
+    if (document.hidden) return;
+    mountMenuItem();
+    if (panel.open) void syncTerminalLogs();
+  }
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+
+  let moTimer = null;
+  let observedMenuNav = null, observedMenuTargets = [];
+  const mo = new MutationObserver((records) => {
+    if (document.hidden || moTimer !== null) return;
+    // Child changes within the nav matter only if our item went missing. Changes
+    // to its ancestor chain can move/replace the nav, so refresh the scope too.
+    const scopeChanged = records.some((record) => record.target !== observedMenuNav);
+    if (document.getElementById(ITEM_ID) && !scopeChanged) return;
+    moTimer = setTimeout(() => {
+      moTimer = null;
+      mountMenuItem();
+    }, 120);
+  });
+
+  function observeMenuMount() {
+    const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
+    const targets = [];
+    if (nav) {
+      for (let target = nav; target; target = target.parentElement) targets.push(target);
+    } else {
+      // Discover a lazily mounted/replaced sidebar, then narrow again immediately.
+      targets.push(document.body);
+    }
+    if (nav === observedMenuNav && targets.length === observedMenuTargets.length &&
+        targets.every((target, index) => target === observedMenuTargets[index])) return;
+    mo.disconnect();
+    observedMenuNav = nav;
+    observedMenuTargets = targets;
+    for (const target of targets) mo.observe(target, { childList: true, subtree: !nav });
+  }
+
   let tries = 0;
   const timer = setInterval(() => {
     tries++;
@@ -2625,30 +2669,13 @@
   }, 2000);
   mountMenuItem();
 
-  function handleVisibilityChange() {
-    if (document.hidden) return;
-    mountMenuItem();
-    if (panel.open) void syncTerminalLogs();
-  }
-  document.addEventListener("visibilitychange", handleVisibilityChange);
-
-  let moTimer = null;
-  const mo = new MutationObserver(() => {
-    if (document.getElementById(ITEM_ID) || moTimer) return;
-    moTimer = setTimeout(() => {
-      moTimer = null;
-      mountMenuItem();
-    }, 120);
-  });
-  mo.observe(document.body, { childList: true, subtree: true });
-
   window.__agy_ssh_cleanup = () => {
     cancelPendingUiFrames();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     try { mo.disconnect(); } catch (e) {}
     try { clearInterval(timer); } catch (e) {}
     try { clearInterval(keepAliveTimer); } catch (e) {}
-    try { if (moTimer) clearTimeout(moTimer); } catch (e) {}
+    try { if (moTimer !== null) clearTimeout(moTimer); } catch (e) {}
     try { if (logPollTimer) clearInterval(logPollTimer); } catch (e) {}
   };
   window.__agy_ssh_ver = PANEL_VERSION;
