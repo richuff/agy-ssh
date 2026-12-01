@@ -165,6 +165,13 @@ Safety and lifecycle notes:
 - Terminal log responses include an opaque `cursor` and a `reset` flag. Send the returned cursor in the next GET `/api/terminal/logs?server=...&cursor=...`, including after empty pages. New panel versions use monotonic sequence numbers instead of wall-clock timestamps, so same-millisecond entries and clock rollback do not skip retained logs. Restarting the backend or clearing a server rotates its stream epoch; `reset: true` means replace the displayed history. The legacy `since` timestamp filter remains available with its existing semantics, but new clients should use cursors. History remains bounded by the configured in-memory log limit; cursors do not recover evicted entries.
 - Terminal polls are single-flight per current selection; stale terminal/directory responses cannot replace newer results. Empty online downloads are supported.
 
+### Panel responsiveness
+
+- Sidebar/file-pane drag updates are coalesced into one write per animation frame; releasing the pointer flushes and saves the final pending size. Unchanged clamped sizes do not write styles again.
+- Terminal log entries are built off-DOM and inserted as one batch. Empty/duplicate-only polls avoid scroll-layout reads, and unchanged prompts avoid rebuilding HTML. Log polling pauses while the document is hidden and resumes immediately when visible; this does not disconnect SSH sessions.
+- Identical directory loads for the current selection share their latest in-flight request. Completed requests are not cached, so an explicit refresh still fetches fresh contents.
+- Run `npm test` for deterministic regressions. An optional Linux x64 Chromium comparison with a mocked API is documented in [tests/browser/README.md](tests/browser/README.md). Its operation counts are not a production FPS guarantee.
+
 ---
 
 ## License

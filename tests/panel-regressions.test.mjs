@@ -10,9 +10,9 @@ function section(src, from, to) {
 }
 function logs() {
   const pending = [], prompts = [], children = [];
-  const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); },
+  const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); }, append(...nodes) { children.push(...nodes); },
     get childElementCount() { return children.length; }, querySelector() { return null; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
-  const ctx = vm.createContext({ current: { name: "A" }, panel: { open: true }, lastSyncServer: null,
+  const ctx = vm.createContext({ current: { name: "A" }, document: { hidden: false }, panel: { open: true }, lastSyncServer: null,
     lastSyncCursor: null, renderedLogIds: new Set(), out,
     api: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })),
     updateInputPrompt: (_user, host) => prompts.push(host), renderLogEntry: (x) => x,
