@@ -193,3 +193,16 @@ for (const port of [undefined, 2222]) {
     assert.equal(body.port, port ?? 22);
   });
 }
+
+test("host reset preserves unrelated aliases, pins, and comments on a shared system row", async () => {
+  const h = harness({
+    systemKeys: "  host,alias\tssh-ed25519 a2V5 original comment\n",
+    pins: { "host:22": "host-pin", "alias:22": "alias-pin" },
+  });
+  const result = await h.remove({ host: "host", port: 22 });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.removedSys, 1);
+  assert.equal(h.files.get("/home/test/.ssh/known_hosts"), "  alias\tssh-ed25519 a2V5 original comment\n");
+  assert.equal(JSON.parse(h.files.get("/pins"))["alias:22"], "alias-pin");
+  assert.match(h.files.get("/home/test/.ssh/known_hosts.agy-ssh.bak"), /host,alias/);
+});

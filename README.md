@@ -142,6 +142,13 @@ The internal daemon runs locally on `127.0.0.1:18761`:
 | `/api/history` | GET | Audit log and command execution history |
 | `/api/test` | POST | Test connectivity and credentials `{ server }` |
 
+Safety and lifecycle notes:
+- Online `/api/files/read` and `/api/files/download` accept regular files only, enforce a 10 MiB limit while reading, and stop stalled downloads after 30 seconds. These limits do not apply to the local-path `/api/sftp/download` tool.
+- Changing authentication fields or deleting a credential role closes affected active and in-flight sessions. Reconnect to use the current credentials; a display-name-only role edit does not interrupt sessions.
+- Renaming a server preserves established sessions but cancels in-flight connections under the old name; retry with the new name.
+- File deletion resolves the parent directory on the remote filesystem, preserving symlink/`..` semantics without following the final symlink. Paths ending in `.` or `..` are rejected. Host-key resets preserve other aliases sharing the same known_hosts row and do not remove revocation policy records.
+
+
 ---
 
 ## License
