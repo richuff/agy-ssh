@@ -13,7 +13,7 @@ function logs() {
   const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); }, append(...nodes) { children.push(...nodes); },
     get childElementCount() { return children.length; }, querySelector() { return null; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const ctx = vm.createContext({ current: { name: "A" }, document: { hidden: false }, panel: { open: true }, lastSyncServer: null,
-    lastSyncCursor: null, renderedLogIds: new Set(), out,
+    lastSyncCursor: null, renderedLogIds: new Set(), maxTerminalLogs: 100, out,
     api: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })),
     updateInputPrompt: (_user, host) => prompts.push(host), renderLogEntry: (x) => x,
     renderWelcomeBanner: () => ({}), trimTerminalLogs() {} });

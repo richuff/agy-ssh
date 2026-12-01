@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v12";
+  const PANEL_VERSION = "20261201-v13";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1777,20 +1777,29 @@
       updateInputPrompt(res.user, res.host, res.cwd);
 
       const logs = res.logs || [];
-      const nodes = [];
+      // Apply the display budget before ANSI conversion/HTML construction, not
+      // after creating nodes that would immediately be removed. Deduplicate
+      // first so repeated IDs cannot crowd newer unique entries out of the tail.
+      const seenIds = new Set(renderedLogIds);
+      const unseenLogs = [];
       for (const logItem of logs) {
-        if (!renderedLogIds.has(logItem.id)) {
-          nodes.push(renderLogEntry(logItem));
-          renderedLogIds.add(logItem.id);
-        }
+        if (seenIds.has(logItem.id)) continue;
+        seenIds.add(logItem.id);
+        unseenLogs.push(logItem);
       }
+      const skipped = Math.max(0, unseenLogs.length - maxTerminalLogs);
+      const retained = unseenLogs.slice(skipped);
+      const nodes = retained.map(renderLogEntry);
       if (nodes.length > 0) {
         // Measure before committing the detached batch; empty polls need no layout.
         const isScrolledToBottom = out.scrollHeight - out.scrollTop <= out.clientHeight + 60;
         const welcome = out.querySelector(".as-term-welcome");
         if (welcome) welcome.remove();
         out.append(...nodes);
-        trimTerminalLogs();
+        // Publish IDs only after every retained node was built and inserted.
+        // A render failure must leave the whole uncommitted page retryable.
+        for (const logItem of retained) renderedLogIds.add(logItem.id);
+        trimTerminalLogs(skipped > 0);
         if (isScrolledToBottom) out.scrollTop = out.scrollHeight;
       } else if (logs.length === 0 && out.childElementCount === 0) {
         out.appendChild(renderWelcomeBanner(res.user, res.host));
@@ -1825,10 +1834,10 @@
     }
   }
 
-  function trimTerminalLogs() {
+  function trimTerminalLogs(showNotice = false) {
     const entries = out.querySelectorAll(".as-log-entry");
-    if (entries.length <= maxTerminalLogs) return;
-    const toRemove = entries.length - maxTerminalLogs;
+    if (entries.length <= maxTerminalLogs && !showNotice) return;
+    const toRemove = Math.max(0, entries.length - maxTerminalLogs);
     for (let i = 0; i < toRemove; i++) {
       const el = entries[i];
       if (el.dataset.id) renderedLogIds.delete(el.dataset.id);
