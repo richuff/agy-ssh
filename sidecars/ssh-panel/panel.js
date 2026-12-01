@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v19";
+  const PANEL_VERSION = "20261201-v20";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -960,6 +960,7 @@
   let servers = [], credentials = [], current = null;
   let serviceAvailable = false, activity = "", saveDialog = null;
   let logPollTimer = null, lastSyncServer = null, lastSyncCursor = null;
+  let panelDisposed = false;
   const renderedLogIds = new Set();
   let currentServerUser = "user", currentServerHost = "host", currentServerCwd = "~";
   let currentFileDir = "~", fileItems = [], filesLoading = false, lastFileServer = null;
@@ -2570,11 +2571,17 @@
     history.open = false;
     history.querySelector("summary").focus();
   });
+  function startLogPolling() {
+    if (panelDisposed || document.hidden || !panel.open || logPollTimer !== null) return;
+    logPollTimer = setInterval(() => syncTerminalLogs(), 1200);
+  }
+  function stopLogPolling() {
+    if (logPollTimer !== null) clearInterval(logPollTimer);
+    logPollTimer = null;
+  }
+
   panel.addEventListener("close", () => {
-    if (logPollTimer) {
-      clearInterval(logPollTimer);
-      logPollTimer = null;
-    }
+    stopLogPolling();
     search.value = "";
     history.open = false;
     for (const name of sessionCredentials.keys()) connectionResults.delete(name);
@@ -2584,14 +2591,12 @@
   });
 
   function open() {
-    if (panel.open) return;
+    if (panelDisposed || panel.open) return;
     renderCurrent();
     panel.showModal();
     refresh();
     syncTerminalLogs(true);
-    if (!logPollTimer) {
-      logPollTimer = setInterval(() => syncTerminalLogs(), 1200);
-    }
+    startLogPolling();
   }
   window.__agy_ssh_open = open;
 
@@ -2632,16 +2637,24 @@
   }
 
   function handleVisibilityChange() {
-    if (document.hidden) return;
-    mountMenuItem();
-    if (panel.open) void syncTerminalLogs();
+    if (panelDisposed) return;
+    if (document.hidden) {
+      stopLogPolling();
+      stopMenuMaintenance();
+      return;
+    }
+    startMenuMaintenance(mountMenuItem());
+    if (panel.open) {
+      void syncTerminalLogs();
+      startLogPolling();
+    }
   }
   document.addEventListener("visibilitychange", handleVisibilityChange);
 
   let moTimer = null;
   let observedMenuNav = null, observedMenuTargets = [];
   const mo = new MutationObserver((records) => {
-    if (document.hidden || moTimer !== null) return;
+    if (panelDisposed || document.hidden || moTimer !== null) return;
     // Child changes within the nav matter only if our item went missing. Changes
     // to its ancestor chain can move/replace the nav, so refresh the scope too.
     const scopeChanged = records.some((record) => record.target !== observedMenuNav);
@@ -2669,25 +2682,45 @@
     for (const target of targets) mo.observe(target, { childList: true, subtree: !nav });
   }
 
-  let tries = 0;
-  const timer = setInterval(() => {
-    tries++;
-    if (mountMenuItem() || tries > 40) clearInterval(timer);
-  }, 400);
-  const keepAliveTimer = setInterval(() => {
-    if (document.hidden) return;
-    if (!document.getElementById(ITEM_ID)) mountMenuItem();
-  }, 2000);
-  mountMenuItem();
+  let tries = 0, timer = null, keepAliveTimer = null;
+  function startMenuMaintenance(mounted) {
+    if (panelDisposed || document.hidden) return;
+    if (mounted && timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    if (!mounted && timer === null && tries <= 40) {
+      timer = setInterval(() => {
+        if (panelDisposed || document.hidden) return;
+        tries++;
+        if (mountMenuItem() || tries > 40) {
+          clearInterval(timer);
+          timer = null;
+        }
+      }, 400);
+    }
+    if (keepAliveTimer === null) {
+      keepAliveTimer = setInterval(() => {
+        if (panelDisposed || document.hidden) return;
+        if (!document.getElementById(ITEM_ID)) mountMenuItem();
+      }, 2000);
+    }
+  }
+  function stopMenuMaintenance() {
+    if (timer !== null) clearInterval(timer);
+    if (keepAliveTimer !== null) clearInterval(keepAliveTimer);
+    if (moTimer !== null) clearTimeout(moTimer);
+    timer = keepAliveTimer = moTimer = null;
+  }
+  startMenuMaintenance(mountMenuItem());
 
   window.__agy_ssh_cleanup = () => {
+    panelDisposed = true;
     cancelPendingUiFrames();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     try { mo.disconnect(); } catch (e) {}
-    try { clearInterval(timer); } catch (e) {}
-    try { clearInterval(keepAliveTimer); } catch (e) {}
-    try { if (moTimer !== null) clearTimeout(moTimer); } catch (e) {}
-    try { if (logPollTimer) clearInterval(logPollTimer); } catch (e) {}
+    try { stopMenuMaintenance(); } catch (e) {}
+    try { stopLogPolling(); } catch (e) {}
   };
   window.__agy_ssh_ver = PANEL_VERSION;
 
