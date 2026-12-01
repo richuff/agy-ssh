@@ -13,6 +13,8 @@ node tests/browser/panel-performance.mjs
 node tests/browser/panel-performance.mjs a55abfb
 ```
 
+The baseline commits must exist locally. If a shallow checkout reports `invalid object name`, fetch enough main-branch history first, for example `git fetch --deepen=60 origin main` (increase the depth if needed). This does not switch branches or change working-tree files.
+
 The npm browser package includes the executable and Linux runtime libraries, avoiding a separate browser download. Dependencies remain under `.cache/perf/node_modules`; no production dependency is added. The script temporarily extracts the bundled NSS/NSPR libraries for minimal Linux images. Ordinary `npm test` does not install or execute a browser.
 
 The default baseline is `a55abfb`, the revision before these optimizations. The working-tree version is compared against it. Browser exceptions fail the run. Assertions verify optimized operation counts, rendering all 100 log entries, and persisting the same final dragged width as the baseline. Deterministic Node regressions separately cover pointerup-before-frame flushing, stale directory responses, background polling/resume, and log auto-scroll behavior.
@@ -199,5 +201,29 @@ This full-panel Chromium check uses Playwright's controlled clock, a mocked API,
 Both versions sync immediately on visibility restore. The subsequent six simulated visible seconds still produce five log timer ticks/requests and three menu keepalive ticks. The check exercises 20 rapid hide/show cycles, closing the panel and restoring visibility without reopening it, opening while hidden, cleanup, and the optimized guard against re-arming disposed maintenance. Node tests also cover timer ID zero, paused/bounded missing-nav retry budgets, successful retry cancellation, and visible menu recovery with the panel closed. A ready menu no longer needs an initial 400ms retry interval.
 
 **These are controlled-clock callback/registration counts, not real background-tab or OS wakeup measurements.** Actual Chromium hidden-tab throttling differs, so do not infer CPU, battery or FPS improvements from the 50/30 counts. Only log/menu maintenance intervals and queued menu-repair timers are paused; the scoped mutation observer remains registered, and API deadlines, downloads, SSH work and other one-shot callbacks are not generally cancelled. The foreground cadence and backend/API behavior are unchanged.
+
+### Backend incremental log tail selection
+
+```sh
+node tests/browser/panel-log-tail-selection.mjs
+# Default baseline is the PR26 merge:
+node tests/browser/panel-log-tail-selection.mjs c2fdbe3
+```
+
+This comparison uses the complete panel and the actual backend log storage, page selector and terminal-log HTTP route extracted into a Node VM. A mocked fetch bridge transports their JSON responses to Chromium. Both versions retain 500 entries (the configurable maximum); the panel displays its normal 100-entry tail. Instrumented sequence getters count reads during **selection only**, excluding accesses by JSON serialization.
+
+| Local fixture workload | Before | After |
+| --- | ---: | ---: |
+| 100 idle queries: selector sequence reads | 50,000 | 100 |
+| 100 queries each after one append: selector sequence reads | 50,000 | 200 |
+| Requests in each workload | 100 | 100 |
+| Idle workload JSON body bytes | 13,000 | 13,000 |
+| Single-append workload JSON body bytes | 34,370 | 34,370 |
+
+Exact response hashes match the baseline in both workloads. Complete panel DOM hashes also match after initial loading, incremental updates, switching back to the server, external clearing/epoch reset, and panel-initiated clearing followed by a new log. Another server advancing the global sequence produces no duplicate entries. The data fixture uses deterministic timestamps/epochs so the responses can be compared byte for byte.
+
+Twelve Node regressions additionally cover a multi-entry tail, a cursor older than retained history, full reset without sequence checks, future cursors, interleaved servers, empty/cleared streams, returned-array isolation, legacy timestamp handling, real TCP HTTP metadata/status, and 2,200 deterministic mixed appends across two servers with periodic clears and queries compared against the former filter implementation.
+
+The optimization relies on the existing invariant that appends assign increasing sequence numbers and retention only removes entries from the front; it introduces no extra per-server index/cache. A valid cursor inspects at most the unread entries plus one already-read boundary (or the entire list if all entries are unread), and copies only the matching tail. Full/legacy queries and reset payloads keep their existing semantics. This is **not** a reduction in API requests, JSON payload, serialization work, or a measurement of wall time, backend CPU, memory, real remote SSH/Antigravity behavior or FPS.
 
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
