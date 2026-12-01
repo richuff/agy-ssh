@@ -16,15 +16,23 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 获取本地 API 服务端口
+// 获取本地 API 服务端口（带 mtime 缓存，避免每次工具调用重复读盘）
+let cachedApiPort = null;
+let cachedPortMtime = -1;
 function getApiPort() {
   const portFile = path.join(__dirname, "sidecars", "ssh-panel", "port.json");
-  if (fs.existsSync(portFile)) {
-    try {
+  try {
+    if (fs.existsSync(portFile)) {
+      const mtime = fs.statSync(portFile).mtimeMs;
+      if (cachedApiPort !== null && mtime === cachedPortMtime) return cachedApiPort;
       const data = JSON.parse(fs.readFileSync(portFile, "utf8"));
-      if (data.port) return data.port;
-    } catch (e) {}
-  }
+      if (data.port) {
+        cachedApiPort = data.port;
+        cachedPortMtime = mtime;
+        return cachedApiPort;
+      }
+    }
+  } catch (e) {}
   return Number(process.env.AGY_SSH_PORT) || 18761;
 }
 
@@ -358,13 +366,14 @@ async function handleToolCall(name, args) {
 
     case "ssh_history": {
       const { limit = 20, server: serverFilter, search, success } = args || {};
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
       const res = await apiRequest("GET", "/api/history");
       if (!res.ok) throw new Error(res.error || "获取历史记录失败");
       let list = res.history || [];
       if (serverFilter) list = list.filter((h) => h.server?.toLowerCase().includes(serverFilter.toLowerCase()));
       if (search) list = list.filter((h) => h.command?.includes(search));
       if (success !== undefined) list = list.filter((h) => !!h.ok === !!success);
-      return list.slice(0, limit);
+      return list.slice(0, safeLimit);
     }
 
     case "ssh_upload": {
@@ -392,8 +401,7 @@ async function handleToolCall(name, args) {
     }
 
     default:
-      // 通用回退：若未专门实现，尝试以命令方式在会话或执行接口中运行
-      throw new Error(`工具 ${name} 在当前版本中暂未注册处理器`);
+      throw Object.assign(new Error(`未知工具: ${name}`), { rpcCode: -32602 });
   }
 }
 
@@ -474,7 +482,7 @@ async function handleMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   const { id, method, params } = msg;
 
-  if (method === "notifications/initialized") {
+  if (method === "notifications/initialized" || method === "notifications/cancelled") {
     // 客户端通知，无需回复
     return;
   }
@@ -510,10 +518,14 @@ async function handleMessage(msg) {
       const result = await handleToolCall(name, toolArgs || {});
       sendResponse(id, formatResult(result));
     } catch (err) {
-      sendResponse(id, {
-        isError: true,
-        content: [{ type: "text", text: "执行错误: " + err.message }],
-      });
+      if (err && err.rpcCode) {
+        sendError(id, err.rpcCode, err.message);
+      } else {
+        sendResponse(id, {
+          isError: true,
+          content: [{ type: "text", text: "执行错误: " + err.message }],
+        });
+      }
     }
     return;
   }

@@ -946,12 +946,25 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   async function api(path, opts = {}) {
-    const response = await fetch(API + path, {
-      method: opts.method || "GET",
-      headers: { "Content-Type": "application/json" },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
-    return response.json();
+    const controller = new AbortController();
+    const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 90000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(API + path, {
+        method: opts.method || "GET",
+        headers: { "Content-Type": "application/json" },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: controller.signal,
+      });
+      return await response.json();
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        throw new Error(`本地服务请求超时 (${Math.round(timeoutMs / 1000)}s)`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function request(path, opts) {
@@ -1264,7 +1277,7 @@
         body: { ...fileCredentialPayload(srvName), path: reqPath },
       }).catch(() => null);
 
-      if (!res || res.error === "Not found" || res.status === 404) {
+      if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api(`/api/files?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(reqPath)}`);
       }
       if (!res || !res.ok) {
@@ -1397,13 +1410,13 @@
         method: "POST",
         body: { ...fileCredentialPayload(srvName), path: remotePath },
       }).catch(() => null);
-      if (!res || res.error === "Not found" || res.status === 404) {
+      if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api("/api/files/read", {
           method: "POST",
           body: { ...fileCredentialPayload(srvName), path: remotePath },
         }).catch(() => null);
       }
-      if (!res || res.error === "Not found" || res.status === 404) {
+      if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api(`/api/files/download?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(remotePath)}`);
       }
       if (!res || !res.ok || !res.contentBase64) {
@@ -1530,8 +1543,12 @@
     e.dataTransfer.dropEffect = "copy";
   });
   workspaceEl.addEventListener("dragleave", (e) => {
-    if (!hasDraggedFiles(e)) return;
-    dragDepth = Math.max(0, dragDepth - 1);
+    if (e.relatedTarget && workspaceEl.contains(e.relatedTarget)) {
+      if (!hasDraggedFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+    } else {
+      dragDepth = 0;
+    }
     if (dragDepth === 0) {
       dropOverlay.hidden = true;
     }
