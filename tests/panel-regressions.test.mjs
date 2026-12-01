@@ -48,7 +48,7 @@ test("empty online download produces a zero-byte Blob", async () => {
 test("file browser ignores out-of-order directory results and retains latest loading state", async () => {
   const pending = [], rendered = [];
   const ctx = vm.createContext({ current: { name: "A" }, serviceAvailable: true, currentFileDir: "~", currentServerCwd: "~",
-    filePathInput: {}, dropTargetDir: {}, fileListEl: {}, fileSummaryEl: {}, filesLoading: false, lastFileServer: null,
+    filePathInput: {}, dropTargetDir: {}, fileListEl: {}, fileSummaryEl: {}, filePagination: {}, filesLoading: false, lastFileServer: null,
     fileItems: [], renderControls() {}, esc: String, fileCredentialPayload: () => ({}),
     api: () => new Promise((resolve) => pending.push(resolve)), renderFileList() { rendered.push(ctx.currentFileDir); } });
   vm.runInContext(section(panel, "  let fileRequestGeneration", "  function renderFileList(") + "this.load = loadRemoteFiles;", ctx);

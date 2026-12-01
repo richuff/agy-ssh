@@ -48,4 +48,26 @@ The browser harness counts calls to the actual log renderer, checks exact retain
 
 The pointer test starts with a real browser pointerdown/capture and then dispatches a synthetic burst of moves. The final width is checked after release. The prompt is already rendered before counting begins. The log counter counts calls to the output element's insertion methods, not all browser-internal mutations. Scroll counters track DOM property reads, not actual layout/reflow events.
 
+### Large-directory local paging
+
+With the same optional dependencies installed:
+
+```sh
+node tests/browser/panel-file-pagination.mjs
+# Default baseline is the PR19 merge, before directory paging:
+node tests/browser/panel-file-pagination.mjs b2274a7
+```
+
+This separate harness uses a 5,000-entry mixed directory (500 folders and 4,500 files). Observed on 2026-12-01 with Chromium 158.0.8127.0:
+
+| Initial mounted listing | Before paging | After paging |
+| --- | ---: | ---: |
+| Rows (including parent navigation) | 5,001 | 201 |
+| Descendant DOM elements | 68,007 | 2,727 |
+| File-size formatting calls | 4,500 | 180 |
+
+The full directory totals match in both versions. The harness traverses all 25 pages, verifies that page turns do not make API requests, tests keyboard activation/focus and boundary buttons, and exercises page-2 download, delete cancellation/confirmation, and directory navigation with whitespace/HTML-sensitive paths. Narrow side-pane and bottom-dock layouts, loading/error states, and small/empty directory behavior are also checked. It runs the real panel event handlers against a mocked API, not a real remote filesystem. Both harnesses share `runtime.mjs` for browser setup/cleanup.
+
+This is **local paging, not virtual scrolling or backend pagination**: lists up to 200 items need no paging UI; larger lists mount up to 200 items plus a parent row. The entire API response stays in memory, original order and full totals are preserved, and every new listing/refresh resets to page one. Browser Find only searches the currently mounted page. This limits row formatting/DOM size, not payload size, SSH listing time, or the synchronous scan for full-directory counts.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
