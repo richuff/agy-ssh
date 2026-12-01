@@ -1173,6 +1173,8 @@ if (IDLE_TIMEOUT_MS > 0) {
 
 /* ---------------- 内存级终端日志记录 (Antigravity 运行期间保留，关闭后自动随进程释放) ---------------- */
 const serverTerminalLogs = new Map(); // serverName -> Array<LogEntry>
+const terminalLogEpochs = new Map();
+let terminalLogSequence = 0;
 const MAX_TERMINAL_LOGS = Math.max(20, Math.min(500, Number(process.env.AGY_SSH_MAX_LOGS || 100)));
 const MAX_OUTPUT_CHARS = 30_000;
 
@@ -1196,6 +1198,7 @@ function pushTerminalLog(serverName, entry) {
   const logEntry = {
     id: entry.id || randomUUID(),
     timestamp: entry.timestamp || Date.now(),
+    sequence: ++terminalLogSequence,
     server: serverName,
     user: entry.user || "",
     host: entry.host || serverName,
@@ -1219,6 +1222,27 @@ function getTerminalLogs(serverName, since = 0) {
   const list = serverTerminalLogs.get(serverName) || [];
   if (!since) return list.slice(-MAX_TERMINAL_LOGS);
   return list.filter((item) => item.timestamp > Number(since)).slice(-MAX_TERMINAL_LOGS);
+}
+
+// Cursors carry a per-server stream epoch so restart/clear cannot strand clients
+// behind a cursor from an earlier stream. Wall-clock timestamps are display only.
+function getTerminalLogPage(serverName, cursor = null, since = 0) {
+  if (!terminalLogEpochs.has(serverName)) terminalLogEpochs.set(serverName, randomUUID());
+  const epoch = terminalLogEpochs.get(serverName);
+  let reset = false;
+  let after = null;
+  if (cursor !== null) {
+    const split = cursor.lastIndexOf(":");
+    const value = cursor.slice(split + 1);
+    after = Number(value);
+    if (split < 1 || !/^\d+$/.test(value) || !Number.isSafeInteger(after)) {
+      throw Object.assign(new Error("日志游标无效"), { statusCode: 400 });
+    }
+    reset = cursor.slice(0, split) !== epoch || after > terminalLogSequence;
+  }
+  const logs = cursor === null ? getTerminalLogs(serverName, since)
+    : (serverTerminalLogs.get(serverName) || []).filter((entry) => reset || entry.sequence > after);
+  return { logs, cursor: `${epoch}:${terminalLogSequence}`, reset };
 }
 
 /* ---------------- HTTP ---------------- */
@@ -2109,7 +2133,7 @@ async function handleHttpRequest(req, res) {
       const host = srv?.hostname || srv?.name || serverName;
       const cwd = activeSession?.cwd || "~";
 
-      const logs = getTerminalLogs(serverName, since);
+      const page = getTerminalLogPage(serverName, u.searchParams.get("cursor"), since);
       return json(res, {
         ok: true,
         server: serverName,
@@ -2117,7 +2141,7 @@ async function handleHttpRequest(req, res) {
         host,
         cwd,
         state: activeSession?.state || "idle",
-        logs,
+        ...page,
       });
     }
 
@@ -2125,10 +2149,13 @@ async function handleHttpRequest(req, res) {
       const serverName = u.searchParams.get("server");
       if (serverName) {
         serverTerminalLogs.delete(serverName);
+        terminalLogEpochs.delete(serverName);
       } else {
         serverTerminalLogs.clear();
+        terminalLogEpochs.clear();
       }
-      return json(res, { ok: true, cleared: true });
+      return json(res, { ok: true, cleared: true,
+        ...(serverName ? { cursor: getTerminalLogPage(serverName).cursor } : {}) });
     }
 
     /* ---- 测试 ---- */
