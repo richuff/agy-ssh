@@ -1531,8 +1531,12 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
     const rawTarget = String(targetPath ?? "") || activeSess?.cwd || "~";
     const cdExpr = (rawTarget === "~")
       ? "cd ~"
-      : (rawTarget.startsWith("~/") ? `cd ~/${shQuote(rawTarget.slice(2))}` : `cd ${shQuote(rawTarget)}`);
-    const cmd = `${cdExpr} && pwd && ls -la --time-style=+%Y-%m-%d_%H:%M 2>/dev/null || ls -la`;
+      : (rawTarget.startsWith("~/") ? `cd ~/${shQuote(rawTarget.slice(2))}`
+        : `cd ${shQuote(rawTarget.startsWith("/") ? rawTarget : "./" + rawTarget)}`);
+    // Never turn a failed cd into a successful listing of the original directory.
+    // Keep option compatibility retries inside the target and isolate the cd from
+    // the persistent terminal (including relative names beginning with '-').
+    const cmd = `(${cdExpr} && pwd && (ls -la --time-style=+%Y-%m-%d_%H:%M 2>/dev/null || ls -la))`;
     let out = "";
     if (activeSess && activeSess.state === "connected") {
       const r = await activeSess.run(cmd, 15000);
