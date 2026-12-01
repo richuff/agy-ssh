@@ -4,6 +4,9 @@
   "description": "SSH server manager with persistent shell sessions and MCP tools for Antigravity",
   "author": "richuff",
   "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
   "dependencies": {
     "ssh2": "^1.17.0"
   }

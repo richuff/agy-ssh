@@ -487,8 +487,14 @@ class PersistentSession {
       const conn = new Client();
       let connected = false;
       let settled = false;
+      let hostKeyRejected = false;
       const failConnect = (err) => {
         if (settled) return;
+        if (hostKeyRejected) {
+          err = Object.assign(new Error("Host key verification failed: " + err.message, { cause: err }), {
+            code: "HOST_KEY_VERIFICATION_FAILED", statusCode: 403, noFallback: true,
+          });
+        }
         settled = true;
         this._cancelPendingInit = null;
         clearTimeout(timer);
@@ -615,11 +621,16 @@ class PersistentSession {
       const password = this.cred && this.cred.password ? decrypt(this.cred.password) : "";
       const username = (this.cred && this.cred.username) || this.serverConfig.user;
 
+      const verifyHostKey = createHostVerifier(host, port);
       const opts = {
         host,
         port,
         username,
-        hostVerifier: createHostVerifier(host, port),
+        hostVerifier(key) {
+          const accepted = verifyHostKey(key);
+          if (!accepted) hostKeyRejected = true;
+          return accepted;
+        },
         readyTimeout: 15000,
         keepaliveInterval: 15000, // 每 15 秒心跳保活，防止路由器或服务器断链
         keepaliveCountMax: 10,
@@ -643,9 +654,8 @@ class PersistentSession {
       try {
         conn.connect(opts);
       } catch (e) {
-        clearTimeout(timer);
-        this.state = "error";
-        reject(e);
+        if (this.state !== "closed") this.state = "error";
+        failConnect(e);
       }
     });
   }
@@ -1047,6 +1057,13 @@ class SessionManager {
       return session;
     } catch (err) {
       if (this.aliases.get(aliasKey) === id) this.aliases.delete(aliasKey);
+      // Cancellation normally rejects connect(), so the success-path epoch check
+      // is not reached. Never let an outer exec fallback resurrect this request.
+      if (session.state === "closed" || epoch !== this.getServerEpoch(serverName)) {
+        throw Object.assign(new Error("服务器配置已变更或会话已取消", { cause: err }), {
+          statusCode: 409, noFallback: true,
+        });
+      }
       throw err;
     } finally {
       this.inFlight.delete(session);
@@ -2185,20 +2202,19 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/known-hosts/remove" && method === "POST") {
       const b = await readBody(req);
       const host = String(b.host || "").trim();
-      const port = b.port !== undefined && b.port !== "" ? Number(b.port) : null;
+      const port = Number(b.port);
       if (!host) return json(res, { ok: false, error: "缺少 host" }, 400);
+      // A hash hides its port as well as its hostname. An explicit endpoint is
+      // required so both trust stores remove exactly the same host identity.
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return json(res, { ok: false, error: "必须指定有效的 port (1–65535)" }, 400);
+      }
 
       // 同步清理插件私有指纹库 (~/.agy-ssh/known_hosts.json) 与内存缓存
       if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
       let removedStore = 0;
-      if (port) {
-        const k = `${host}:${port}`;
-        if (knownHostsCache[k]) { delete knownHostsCache[k]; removedStore++; }
-      } else {
-        for (const k of Object.keys(knownHostsCache)) {
-          if (k.startsWith(host + ":")) { delete knownHostsCache[k]; removedStore++; }
-        }
-      }
+      const k = `${host}:${port}`;
+      if (knownHostsCache[k]) { delete knownHostsCache[k]; removedStore++; }
       if (removedStore > 0) writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
 
       // 同步清理系统 ~/.ssh/known_hosts
@@ -2210,8 +2226,7 @@ const server = http.createServer(async (req, res) => {
           const t = l.trim();
           if (!t || t.startsWith("#")) return true;
           const firstField = t.split(/\s+/)[0] || "";
-          if (port) return !matchKnownHostPattern(firstField, host, port);
-          return !matchKnownHostPattern(firstField, host, 22) && !firstField.split(",").some((x) => x.startsWith(`[${host}]:`));
+          return !matchKnownHostPattern(firstField, host, port);
         });
         removedSys = lines.length - kept.length;
         if (removedSys > 0) {

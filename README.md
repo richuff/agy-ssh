@@ -128,7 +128,7 @@ The internal daemon runs locally on `127.0.0.1:18761`:
 | `/api/exec/batch` | POST | Execute multiple commands sequentially in one session |
 | `/api/terminal/logs` | GET, DELETE | Query or clear in-memory terminal logs |
 | `/api/files/*` | GET, POST | Remote file explorer (`list`, `upload`, `mkdir`, `delete`, `read`) |
-| `/api/known-hosts/remove` | POST | Remove a host entry from `~/.ssh/known_hosts` |
+| `/api/known-hosts/remove` | POST | Reset a host fingerprint in both trust stores; requires `host` and explicit `port` (1–65535) |
 | `/api/exec` | POST | Execute command via persistent session pool |
 | `/api/sessions/start` | POST | Explicitly spawn interactive persistent session |
 | `/api/sessions/send` | POST | Send command to persistent session `{ session, command }` |
