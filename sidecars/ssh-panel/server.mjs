@@ -166,13 +166,28 @@ function ensureServers() {
 
 /* ---------------- 安全 ---------------- */
 const DENY = [
-  /rm\s+-rf\s+[\/\\](\s|$)/i, /rm\s+-rf\s+\*/i, /mkfs\b/i,
-  /\bdd\s+.*of=\/dev\//i, />\s*\/dev\/sd[a-z]/i, /:\(\)\{.*\};/i,
-  /shutdown\b/i, /reboot\b/i, /init\s+0/i, /chmod\s+-R\s+777\s+\//i,
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?rm\b(?=.*\s(?:-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|--recursive\b.*--force\b|--force\b.*--recursive\b|-r\s+-f|-f\s+-r))(?:\s+--(?!\S))?.*\s+(?:[\/\\]\*?|\*|~|\$HOME)(?:\s|$|[;&|])/i, reason: "rm-root-or-wildcard" },
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?mkfs(?:\.[a-z0-9]+)?\b/i, reason: "mkfs" },
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?wipefs\b/i, reason: "wipefs" },
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?parted\b.*\bmklabel\b/i, reason: "parted-mklabel" },
+  { re: /\bdd\b.*\bof=\/dev\/(?:sd[a-z]|nvme\d+n\d+|vd[a-z]|xvd[a-z]|hd[a-z]|mmcblk\d+|disk)/i, reason: "dd-raw-device" },
+  { re: />\s*\/dev\/(?:sd[a-z]|nvme\d+n\d+|vd[a-z]|xvd[a-z]|hd[a-z]|mmcblk\d+|disk)/i, reason: "redirect-raw-device" },
+  { re: /([a-zA-Z_:$][a-zA-Z0-9_]*)\s*\(\s*\)\s*\{[^}]*\1\s*\|\s*\1\s*&/i, reason: "fork-bomb" },
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?chmod\b(?=.*\s(?:-R|--recursive)\b)(?=.*\b0?777\b).*\s+\/(?:\s|$|[;&|])/i, reason: "chmod-777-root" },
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?(?:shutdown|reboot|poweroff|halt|telinit\s+0|init\s+0|systemctl\s+(?:poweroff|halt|reboot))\b/i, reason: "power-control" },
 ];
 function checkCommand(cmd) {
-  for (const re of DENY) if (re.test(cmd)) return re.source;
+  for (const { re, reason } of DENY) if (re.test(cmd)) return reason;
   return null;
+}
+
+const MAX_STREAM_BUF_CHARS = 131072; // 128K chars per stream
+function appendBounded(buf, chunk, maxChars = MAX_STREAM_BUF_CHARS) {
+  const next = buf + chunk;
+  if (next.length <= maxChars) return next;
+  const head = 32768;
+  const tail = maxChars - head;
+  return `${next.slice(0, head)}\n...[buffer truncated]...\n${next.slice(-tail)}`;
 }
 function audit(entry) {
   try { appendFileSync(AUDIT_LOG, JSON.stringify({ at: Date.now(), ...entry }) + "\n"); }
@@ -238,17 +253,17 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
       conn.exec(command, (err, stream) => {
         if (err) return finish({ ok: false, err: err.message });
         let out = "", stderr = "";
-        stream.on("data", (d) => (out += d.toString()));
-        stream.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
-        stream.on("close", (code) => finish({ ok: code === 0, code, out, err: stderr }));
+        stream.on("data", (d) => { out = appendBounded(out, d.toString()); });
+        stream.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
+        stream.on("close", (code) => finish({ ok: code === 0, code: code ?? -1, out, err: stderr }));
       });
     });
-    conn.on("error", (e) => finish({ ok: false, err: e.message }));
+    conn.on("error", (e) => finish({ ok: false, code: -1, err: e.message }));
 
     try {
       conn.connect({ ...connectOpts, readyTimeout: Math.min(timeoutMs, 15000) });
     } catch (e) {
-      finish({ ok: false, err: e.message });
+      finish({ ok: false, code: -1, err: e.message });
     }
   });
 }
@@ -272,10 +287,10 @@ function execSSHSpawn(server, command, cred, timeoutMs) {
     const p = spawn("ssh", args, { windowsHide: true });
     let out = "", err = "", done = false;
     const timer = setTimeout(() => {
-      if (!done) { done = true; p.kill(); resolve({ ok: false, out, err: err + "\n[超时]" }); }
+      if (!done) { done = true; p.kill(); resolve({ ok: false, code: -1, out, err: err + "\n[超时]" }); }
     }, timeoutMs);
-    p.stdout.on("data", (c) => (out += c));
-    p.stderr.on("data", (c) => (err += c));
+    p.stdout.on("data", (c) => { out = appendBounded(out, c); });
+    p.stderr.on("data", (c) => { err = appendBounded(err, c); });
     p.on("close", (code) => {
       if (done) return;
       done = true; clearTimeout(timer);
@@ -332,9 +347,11 @@ class PersistentSession {
     this.client = null;
     this.stream = null;
     this.reconnecting = false;
+    this.stderrGraceTimer = null;
   }
 
   async connect() {
+    if (this.state === "closed") throw new Error("会话已关闭");
     if (this.state === "connected" && this.stream && this.client) return;
     this.state = "connecting";
     return new Promise((resolve, reject) => {
@@ -354,6 +371,10 @@ class PersistentSession {
       conn.on("ready", () => {
         connected = true;
         clearTimeout(timer);
+        if (this.state === "closed") {
+          try { conn.end(); } catch (_) {}
+          return reject(new Error("会话已关闭"));
+        }
         this.client = conn;
 
         // 打开非 PTY 交互式 Shell 流（纯净 stdout/stderr，免去终端 ANSI 控制码干扰）
@@ -363,16 +384,20 @@ class PersistentSession {
             try { conn.end(); } catch (e) {}
             return reject(err);
           }
+          if (this.state === "closed") {
+            try { stream.end(); conn.end(); } catch (_) {}
+            return reject(new Error("会话已关闭"));
+          }
           this.stream = stream;
           this.state = "connected";
           this.lastActiveAt = Date.now();
 
           stream.on("data", (d) => {
-            this.stdoutBuf += d.toString("utf8");
+            this.stdoutBuf = appendBounded(this.stdoutBuf, d.toString("utf8"));
             this.checkCompletion();
           });
           stream.stderr.on("data", (d) => {
-            this.stderrBuf += d.toString("utf8");
+            this.stderrBuf = appendBounded(this.stderrBuf, d.toString("utf8"));
             this.checkCompletion();
           });
           stream.on("close", () => {
@@ -504,6 +529,7 @@ class PersistentSession {
         const ms = Date.now() - task.startAt;
         const timedOutStdout = this.stdoutBuf;
         const timedOutStderr = this.stderrBuf;
+        if (this.stderrGraceTimer) { clearTimeout(this.stderrGraceTimer); this.stderrGraceTimer = null; }
         this.currentTask = null;
         this.running = false;
         this.queue.shift();
@@ -514,7 +540,7 @@ class PersistentSession {
         try { if (this.client) this.client.end(); } catch (_) {}
         this.stream = null;
         this.client = null;
-        this.state = "disconnected";
+        if (this.state !== "closed") this.state = "disconnected";
         task.resolve({
           ok: false,
           code: -1,
@@ -533,6 +559,7 @@ class PersistentSession {
       this.stream.write(wrapped);
     } catch (e) {
       clearTimeout(task.timer);
+      if (this.stderrGraceTimer) { clearTimeout(this.stderrGraceTimer); this.stderrGraceTimer = null; }
       this.currentTask = null;
       this.running = false;
       this.queue.shift();
@@ -548,27 +575,16 @@ class PersistentSession {
     }
   }
 
-  checkCompletion() {
-    if (!this.running || !this.currentTask) return;
-    const task = this.currentTask;
-    const marker = task.sentinel + ":";
-    const idx = this.stdoutBuf.indexOf(marker);
-    if (idx === -1) return;
-    const rest = this.stdoutBuf.slice(idx + marker.length);
-    const endIdx = rest.indexOf("\n");
-    if (endIdx === -1) return;
-
-    const errMarker = task.sentinel + "_ERR";
-    const errIdx = this.stderrBuf.indexOf(errMarker);
-    if (errIdx === -1) return;
-
+  finishTask(task, code, cwd, stdoutIdx, stderrIdx = -1) {
+    if (this.currentTask !== task) return;
     clearTimeout(task.timer);
-    const meta = rest.slice(0, endIdx).trim();
-    const colon = meta.indexOf(":");
-    const code = parseInt(meta.slice(0, colon), 10);
-    const cwd = meta.slice(colon + 1);
-    const out = this.stdoutBuf.slice(0, idx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
-    const err = this.stderrBuf.slice(0, errIdx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
+    if (this.stderrGraceTimer) {
+      clearTimeout(this.stderrGraceTimer);
+      this.stderrGraceTimer = null;
+    }
+    const out = this.stdoutBuf.slice(0, stdoutIdx).replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
+    const rawErr = stderrIdx !== -1 ? this.stderrBuf.slice(0, stderrIdx) : this.stderrBuf;
+    const err = rawErr.replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
     this.cwd = cwd || this.cwd;
     this.lastActiveAt = Date.now();
     const ms = Date.now() - task.startAt;
@@ -587,8 +603,42 @@ class PersistentSession {
     this.processQueue();
   }
 
+  checkCompletion() {
+    if (!this.running || !this.currentTask) return;
+    const task = this.currentTask;
+    const marker = task.sentinel + ":";
+    const idx = this.stdoutBuf.indexOf(marker);
+    if (idx === -1) return;
+    const rest = this.stdoutBuf.slice(idx + marker.length);
+    const endIdx = rest.indexOf("\n");
+    if (endIdx === -1) return;
+
+    const meta = rest.slice(0, endIdx).trim();
+    const colon = meta.indexOf(":");
+    const code = parseInt(meta.slice(0, colon), 10);
+    const cwd = meta.slice(colon + 1);
+
+    const errMarker = task.sentinel + "_ERR";
+    const errIdx = this.stderrBuf.indexOf(errMarker);
+    if (errIdx !== -1) {
+      this.finishTask(task, code, cwd, idx, errIdx);
+      return;
+    }
+    // 若用户命令重定向了 stderr (如 exec 2>/dev/null)，_ERR 哨兵不会到达；等待 50ms 宽限期后直接结束，避免卡死
+    if (!this.stderrGraceTimer) {
+      this.stderrGraceTimer = setTimeout(() => {
+        this.stderrGraceTimer = null;
+        this.finishTask(task, code, cwd, idx, -1);
+      }, 50);
+    }
+  }
+
   close() {
     this.state = "closed";
+    if (this.stderrGraceTimer) {
+      clearTimeout(this.stderrGraceTimer);
+      this.stderrGraceTimer = null;
+    }
     try { this.stream?.write("exit\n"); } catch (e) {}
     try { this.stream?.end(); } catch (e) {}
     try { this.client?.end(); } catch (e) {}
@@ -671,6 +721,30 @@ class SessionManager {
       if (sid === s.id) this.serverDefaults.delete(srv);
     }
     return 1;
+  }
+
+  async closeByServer(serverName) {
+    let count = 0;
+    for (const s of [...this.sessions.values()]) {
+      if (s.server === serverName) count += await this.close(s.id);
+    }
+    this.serverDefaults.delete(serverName);
+    return count;
+  }
+
+  renameServer(oldName, newServerConfig) {
+    const newName = newServerConfig.name;
+    for (const s of this.sessions.values()) {
+      if (s.server === oldName) {
+        s.server = newName;
+        s.serverConfig = newServerConfig;
+      }
+    }
+    if (oldName !== newName && this.serverDefaults.has(oldName)) {
+      const sid = this.serverDefaults.get(oldName);
+      this.serverDefaults.delete(oldName);
+      if (!this.serverDefaults.has(newName)) this.serverDefaults.set(newName, sid);
+    }
   }
 
   async getOrCreateSession(serverName, options = {}) {
@@ -1032,6 +1106,7 @@ const server = http.createServer(async (req, res) => {
       const i = list.findIndex((x) => x.name === old);
       if (i < 0) return json(res, { ok: false, error: "未找到" }, 404);
       list[i] = s; saveServers(list);
+      sessionManager.renameServer(old, s);
       audit({ action: "server-edit", from: old, to: s.name });
       return json(res, { ok: true, servers: list });
     }
@@ -1041,6 +1116,7 @@ const server = http.createServer(async (req, res) => {
       const name = String(b.name || "");
       const list = ensureServers().filter((x) => x.name !== name);
       saveServers(list);
+      await sessionManager.closeByServer(name);
       audit({ action: "server-delete", name });
       return json(res, { ok: true, servers: list });
     }
@@ -1709,6 +1785,7 @@ const server = http.createServer(async (req, res) => {
         s.client.sftp((err, sftp) => {
           if (err) return resolve(json(res, { ok: false, error: err.message }, 500));
           sftp.fastPut(localPath, remotePath, (putErr) => {
+            try { sftp.end(); } catch (_) {}
             if (putErr) return resolve(json(res, { ok: false, error: putErr.message }, 500));
             audit({ action: "sftp-upload", server: srvName, localPath, remotePath, ok: true });
             resolve(json(res, { ok: true, localPath, remotePath }));
@@ -1730,6 +1807,7 @@ const server = http.createServer(async (req, res) => {
         s.client.sftp((err, sftp) => {
           if (err) return resolve(json(res, { ok: false, error: err.message }, 500));
           sftp.fastGet(remotePath, localPath, (getErr) => {
+            try { sftp.end(); } catch (_) {}
             if (getErr) return resolve(json(res, { ok: false, error: getErr.message }, 500));
             audit({ action: "sftp-download", server: srvName, remotePath, localPath, ok: true });
             resolve(json(res, { ok: true, remotePath, localPath }));
@@ -1767,13 +1845,21 @@ server.listen(PORT, "127.0.0.1", () => {
   try { writeFileSync(PORT_FILE, JSON.stringify({ port: PORT, pid: process.pid })); } catch (e) {}
   console.log("[agy-ssh] API 监听 http://127.0.0.1:" + PORT);
 });
-server.on("error", (e) => console.error("[agy-ssh] server error:", e.message));
+server.on("error", (e) => {
+  console.error("[agy-ssh] server error:", e.message);
+  process.exit(1);
+});
 
 let shuttingDown = false;
 function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log("[agy-ssh] 正在退出，释放所有会话资源...");
+  if (historyWriteTimer) {
+    clearTimeout(historyWriteTimer);
+    historyWriteTimer = null;
+    if (historyCache) writeJson(HISTORY_FILE, historyCache);
+  }
   try { sessionManager.close("all"); } catch (e) {}
   try { server.close(); } catch (e) {}
   process.exit(0);

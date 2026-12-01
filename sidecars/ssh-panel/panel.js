@@ -7,7 +7,7 @@
   }
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
-  const API = "http://127.0.0.1:18761";
+  const API = "http://127.0.0.1:" + (window.__AGY_SSH_PORT__ || 18761);
 
   const style = document.createElement("style");
   style.id = "__agy_ssh_style__";
