@@ -1374,7 +1374,7 @@ function sftpRealpath(sftp, targetPath) {
 }
 
 async function resolveRemotePath(sftp, session, inputPath) {
-  let p = String(inputPath || "").trim();
+  let p = String(inputPath ?? "");
   if (!p) {
     p = (session && session.cwd && session.cwd !== "~") ? session.cwd : ".";
   }
@@ -1528,7 +1528,7 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
     if (error) throw new Error(error);
     const activeId = sessionManager.serverDefaults.get(serverName);
     const activeSess = activeId ? sessionManager.get(activeId) : null;
-    const rawTarget = String(targetPath || "").trim() || activeSess?.cwd || "~";
+    const rawTarget = String(targetPath ?? "") || activeSess?.cwd || "~";
     const cdExpr = (rawTarget === "~")
       ? "cd ~"
       : (rawTarget.startsWith("~/") ? `cd ~/${shQuote(rawTarget.slice(2))}` : `cd ${shQuote(rawTarget)}`);
@@ -2268,7 +2268,7 @@ async function handleHttpRequest(req, res) {
       const b = await readBody(req);
       const srvName = String(b.server || "");
       const parentPath = String(b.path ?? b.remoteDir ?? "");
-      const name = String(b.name || "").trim();
+      const name = String(b.name ?? "");
       if (!srvName || !name) {
         return json(res, { ok: false, error: "缺少 server 或目录名称 name" }, 400);
       }
@@ -2295,7 +2295,7 @@ async function handleHttpRequest(req, res) {
     if (p === "/api/files/delete" && method === "POST") {
       const b = await readBody(req);
       const srvName = String(b.server || "");
-      const targetPath = String(b.path || "").trim();
+      const targetPath = String(b.path ?? "");
       if (!srvName || !targetPath) {
         return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
       }
@@ -2345,7 +2345,7 @@ async function handleHttpRequest(req, res) {
     if ((p === "/api/files/read" || p === "/api/files/download") && (method === "POST" || method === "GET")) {
       const b = method === "POST" ? await readBody(req) : {};
       const srvName = String(b.server || u.searchParams.get("server") || "");
-      const targetPath = String(b.path || u.searchParams.get("path") || "").trim();
+      const targetPath = String(b.path ?? u.searchParams.get("path") ?? "");
       if (!srvName || !targetPath) {
         return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
       }
