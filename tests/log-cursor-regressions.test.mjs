@@ -33,7 +33,7 @@ function frontend(api) {
     get childElementCount() { return children.length; },
     querySelector(selector) { return selector === ".as-term-welcome" ? children.find((entry) => entry.id === "welcome") : null; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const ctx = vm.createContext({ current: { name: "A" }, document: { hidden: false }, panel: { open: true }, lastSyncServer: null,
-    lastSyncCursor: null, renderedLogIds: new Set(), out, api,
+    lastSyncCursor: null, renderedLogIds: new Set(), maxTerminalLogs: 100, out, api,
     updateInputPrompt() {}, renderLogEntry: (entry) => entry, renderWelcomeBanner: () => ({ id: "welcome", remove() { children.splice(children.indexOf(this), 1); } }), trimTerminalLogs() {} });
   vm.runInContext(section(panel, "  let logRequestGeneration", "  function trimTerminalLogs") +
     "this.sync=syncTerminalLogs;this.clear=clearTerminalLogs;", ctx);
