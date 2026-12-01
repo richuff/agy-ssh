@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v15";
+  const PANEL_VERSION = "20261201-v16";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1555,9 +1555,7 @@
       if (!res || !res.ok || typeof res.contentBase64 !== "string") {
         throw new Error(res?.error || "下载文件失败");
       }
-      const bin = atob(res.contentBase64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bytes = await decodeDownloadBase64(res.contentBase64);
       const blob = new Blob([bytes], { type: "application/octet-stream" });
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -1571,6 +1569,36 @@
     } catch (err) {
       showToast(`下载失败: ${err.message}`, "error", 4200);
     }
+  }
+
+  async function decodeDownloadBase64(content) {
+    // Match atob's ASCII whitespace handling before slicing on quartet boundaries.
+    // Keep large binary strings/JS copy loops off the native fast path, and bound
+    // work per task even on older Chromium versions without fromBase64/scheduler.
+    const encoded = content.replace(/[\t\n\f\r ]/g, "");
+    const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+    const bytes = new Uint8Array(Math.max(0, Math.floor(encoded.length * 3 / 4) - padding));
+    const chunkSize = 1024 * 1024; // Encoded characters; must be divisible by four.
+    let written = 0;
+    for (let start = 0; start < encoded.length; start += chunkSize) {
+      const end = Math.min(start + chunkSize, encoded.length);
+      const chunk = encoded.slice(start, end);
+      // Padding is legal only at the end of the entire payload, not each chunk.
+      if (end < encoded.length && chunk.includes("=")) throw new Error("Invalid Base64 padding");
+      if (typeof Uint8Array.fromBase64 === "function") {
+        const decoded = Uint8Array.fromBase64(chunk);
+        bytes.set(decoded, written);
+        written += decoded.length;
+      } else {
+        const decoded = atob(chunk);
+        for (let i = 0; i < decoded.length; i++) bytes[written++] = decoded.charCodeAt(i);
+      }
+      if (end < encoded.length) {
+        if (typeof globalThis.scheduler?.yield === "function") await globalThis.scheduler.yield();
+        else await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    return bytes;
   }
 
   function promptNewFolder() {
