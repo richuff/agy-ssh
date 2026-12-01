@@ -38,15 +38,18 @@ function readPort() {
   } catch { return null; }
 }
 
-function readApiPort() {
+function readApiConfig() {
   const portFile = path.join(__dirname, "port.json");
   if (existsSync(portFile)) {
     try {
       const data = JSON.parse(readFileSync(portFile, "utf8"));
-      if (Number.isInteger(data.port) && data.port > 0) return data.port;
+      return {
+        port: (Number.isInteger(data.port) && data.port > 0) ? data.port : (Number(process.env.AGY_SSH_PORT) || 18761),
+        token: typeof data.token === "string" ? data.token : "",
+      };
     } catch {}
   }
-  return Number(process.env.AGY_SSH_PORT) || 18761;
+  return { port: Number(process.env.AGY_SSH_PORT) || 18761, token: "" };
 }
 
 function fetchJson(url, timeout = 4000) {
@@ -166,12 +169,12 @@ async function tick() {
     await ensureConnection(port);
 
     const { script, version } = loadScriptInfo();
-    const apiPort = readApiPort();
+    const { port: apiPort, token: apiToken } = readApiConfig();
 
-    // 1. 发送轻量探测探针 (~70 字节)，检查当前页面是否已注入且版本一致、端口一致且侧边栏入口依然存在
+    // 1. 发送轻量探测探针 (~70 字节)，检查当前页面是否已注入且版本一致、端口/令牌一致且侧边栏入口依然存在
     if (version) {
       try {
-        const probeExpr = `window.__agy_ssh_ver === "${version}" && window.__AGY_SSH_PORT__ === ${apiPort} && !!document.getElementById("__agy_ssh_item__")`;
+        const probeExpr = `window.__agy_ssh_ver === "${version}" && window.__AGY_SSH_PORT__ === ${apiPort} && window.__AGY_SSH_TOKEN__ === ${JSON.stringify(apiToken)} && !!document.getElementById("__agy_ssh_item__")`;
         const probeRes = await cdp.send("Runtime.evaluate", {
           expression: probeExpr,
           returnByValue: true,
@@ -192,9 +195,9 @@ async function tick() {
       return;
     }
 
-    // 2. 未注入或版本不匹配，注入动态 API 端口并执行完整脚本
+    // 2. 未注入或版本不匹配，注入动态 API 端口与令牌并执行完整脚本
     const r = await cdp.send("Runtime.evaluate", {
-      expression: `window.__AGY_SSH_PORT__ = ${apiPort};\n` + script,
+      expression: `window.__AGY_SSH_PORT__ = ${apiPort}; window.__AGY_SSH_TOKEN__ = ${JSON.stringify(apiToken)};\n` + script,
       returnByValue: true,
       awaitPromise: false,
     }, sessionId);

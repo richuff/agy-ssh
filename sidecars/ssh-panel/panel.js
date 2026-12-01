@@ -8,6 +8,7 @@
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API = "http://127.0.0.1:" + (window.__AGY_SSH_PORT__ || 18761);
+  const API_TOKEN = window.__AGY_SSH_TOKEN__ || "";
 
   const style = document.createElement("style");
   style.id = "__agy_ssh_style__";
@@ -952,7 +953,10 @@
     try {
       const response = await fetch(API + path, {
         method: opts.method || "GET",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(API_TOKEN ? { "X-Agy-Ssh-Token": API_TOKEN } : {}),
+        },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
       });
@@ -1422,12 +1426,18 @@
       if (!res || !res.ok || !res.contentBase64) {
         throw new Error(res?.error || "下载文件失败");
       }
+      const bin = atob(res.contentBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "application/octet-stream" });
+      const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = "data:application/octet-stream;base64," + res.contentBase64;
+      link.href = blobUrl;
       link.download = res.filename || filename || "download";
       document.body.appendChild(link);
       link.click();
       link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
       showToast(`已下载 ${filename}`, "ok", 2800);
     } catch (err) {
       showToast(`下载失败: ${err.message}`, "error", 4200);

@@ -103,15 +103,16 @@ agy-ssh/
 | 工具名 | 参数 | 说明 |
 |---|---|---|
 | `ssh_list_servers` | 无 | 获取所有已配置和已导入的 SSH 服务器列表 |
-| `ssh_session_start` | `server`, `name` (可选) | 在目标主机上建立长效交互式持久会话 |
-| `ssh_session_send` | `session`, `command`, `timeout` | 向持久会话发送命令，自动维持工作路径和变量 |
-| `ssh_session_list` | 无 | 查看活跃会话清单、当前路径及运行状态 |
-| `ssh_session_close` | `session` (可选) | 关闭特定会话或清空所有会话 |
-| `ssh_execute` | `server`, `command`, `timeout` | 直接执行远程命令（默认复用对应主机的持久会话） |
+| `ssh_session_start` | `server`, `name` (可选), `alias` (可选) | 在目标主机上建立长效交互式持久会话并返回 ID 与短别名 |
+| `ssh_session_send` | `session`, `command`, `timeout`, `verbose`, `maxOutputChars` | 向持久会话（ID 或别名）发送命令，自动维持工作路径和变量 |
+| `ssh_session_list` | `server` (可选) | 查看活跃会话清单（含别名、当前路径及运行状态） |
+| `ssh_session_close` | `session` | 关闭特定会话（ID 或别名）或 `'all'` |
+| `ssh_execute` | `server`, `command`, `cwd`, `timeout`, `verbose`, `maxOutputChars` | 直接执行远程命令（默认复用对应主机的持久会话） |
+| `ssh_exec_batch` | `server`, `commands[]`, `timeout`, `stopOnError`, `maxOutputChars` | 在同一会话中顺序执行最多 20 条命令并保留各自退出码 |
 | `ssh_health_check` | `server`, `detailed` | 获取目标主机的 CPU、内存、磁盘与系统负载 |
 | `ssh_upload` | `server`, `localPath`, `remotePath` | SFTP 上传本地文件到远程主机 |
 | `ssh_download` | `server`, `remotePath`, `localPath` | SFTP 从远程主机下载文件到本地 |
-| `ssh_history` | `limit`, `server` | 查看命令审计与执行历史记录 |
+| `ssh_history` | `limit`, `server`, `search`, `success` | 查看命令审计与执行历史记录 |
 
 ---
 
@@ -123,7 +124,12 @@ agy-ssh/
 |---|---|---|
 | `/api/status` | GET | 查询插件状态、服务器总数与活跃持久会话数 |
 | `/api/servers` | GET, POST, PUT, DELETE | 服务器配置管理 |
+| `/api/servers/import-ssh` | POST | 从 `~/.ssh/config` 增量导入新主机配置 |
 | `/api/credentials` | GET, POST, DELETE | 登录凭据与身份角色管理 |
+| `/api/exec/batch` | POST | 在同一持久会话中顺序批量执行命令 |
+| `/api/terminal/logs` | GET, DELETE | 查询或清空内存终端日志 |
+| `/api/files/*` | GET, POST | 远程文件管理器接口（`list` / `upload` / `mkdir` / `delete` / `read`） |
+| `/api/known-hosts/remove` | POST | 从 `~/.ssh/known_hosts` 移除指定主机指纹 |
 | `/api/exec` | POST | 通过连接池执行远程命令 |
 | `/api/sessions/start` | POST | 显式开启新的交互式持久会话 `{ server, name }` |
 | `/api/sessions/send` | POST | 向持久会话发送执行命令 `{ session, command }` |

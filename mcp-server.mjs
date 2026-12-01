@@ -16,29 +16,36 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 获取本地 API 服务端口（带 mtime 缓存，避免每次工具调用重复读盘）
-let cachedApiPort = null;
+// 获取本地 API 服务端口与令牌（带 mtime 缓存，避免每次工具调用重复读盘）
+let cachedApiConfig = null;
 let cachedPortMtime = -1;
-function getApiPort() {
+function getApiConfig() {
   const portFile = path.join(__dirname, "sidecars", "ssh-panel", "port.json");
   try {
     if (fs.existsSync(portFile)) {
       const mtime = fs.statSync(portFile).mtimeMs;
-      if (cachedApiPort !== null && mtime === cachedPortMtime) return cachedApiPort;
+      if (cachedApiConfig !== null && mtime === cachedPortMtime) return cachedApiConfig;
       const data = JSON.parse(fs.readFileSync(portFile, "utf8"));
-      if (data.port) {
-        cachedApiPort = data.port;
-        cachedPortMtime = mtime;
-        return cachedApiPort;
-      }
+      cachedApiConfig = {
+        port: data.port || Number(process.env.AGY_SSH_PORT) || 18761,
+        token: typeof data.token === "string" ? data.token : "",
+      };
+      cachedPortMtime = mtime;
+      return cachedApiConfig;
     }
   } catch (e) {}
-  return Number(process.env.AGY_SSH_PORT) || 18761;
+  return { port: Number(process.env.AGY_SSH_PORT) || 18761, token: "" };
+}
+
+function clampTimeout(val, def = 30000) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return def;
+  return Math.max(1000, Math.min(600000, Math.floor(n)));
 }
 
 // HTTP 请求封装
 function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
-  const port = getApiPort();
+  const { port, token } = getApiConfig();
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;
     const req = http.request({
@@ -48,6 +55,7 @@ function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
       method,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
+        ...(token ? { "X-Agy-Ssh-Token": token } : {}),
         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {}),
       },
       timeout: timeoutMs,
@@ -275,7 +283,7 @@ async function handleToolCall(name, args) {
       const res = await apiRequest("POST", "/api/sessions/send", {
         session,
         command,
-        timeout: timeout || 30000,
+        timeout: clampTimeout(timeout),
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
@@ -307,7 +315,7 @@ async function handleToolCall(name, args) {
       const res = await apiRequest("POST", "/api/exec", {
         server: serverName,
         command: fullCmd,
-        timeout: timeout || 30000,
+        timeout: clampTimeout(timeout),
         source: "mcp",
       });
       if (res.error) throw new Error(res.error);
@@ -318,7 +326,7 @@ async function handleToolCall(name, args) {
       const { server: serverName, commands, timeout, stopOnError, maxOutputChars } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!Array.isArray(commands) || commands.length === 0) throw new Error("缺少必需参数: commands");
-      const perCmdTimeout = Number(timeout) || 30000;
+      const perCmdTimeout = clampTimeout(timeout);
       const batchHttpTimeout = Math.max(305000, commands.length * perCmdTimeout + 15000);
       const res = await apiRequest("POST", "/api/exec/batch", {
         server: serverName,
