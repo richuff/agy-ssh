@@ -29,10 +29,10 @@ function backend() {
 }
 function frontend(api) {
   const children = [];
-  const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); },
+  const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); }, append(...nodes) { children.push(...nodes); },
     get childElementCount() { return children.length; },
     querySelector(selector) { return selector === ".as-term-welcome" ? children.find((entry) => entry.id === "welcome") : null; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
-  const ctx = vm.createContext({ current: { name: "A" }, panel: { open: true }, lastSyncServer: null,
+  const ctx = vm.createContext({ current: { name: "A" }, document: { hidden: false }, panel: { open: true }, lastSyncServer: null,
     lastSyncCursor: null, renderedLogIds: new Set(), out, api,
     updateInputPrompt() {}, renderLogEntry: (entry) => entry, renderWelcomeBanner: () => ({ id: "welcome", remove() { children.splice(children.indexOf(this), 1); } }), trimTerminalLogs() {} });
   vm.runInContext(section(panel, "  let logRequestGeneration", "  function trimTerminalLogs") +
