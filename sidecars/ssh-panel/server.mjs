@@ -114,16 +114,22 @@ function writeJson(file, obj) {
   }
 }
 
+let serversCache = undefined;
+let credsCache = undefined;
 function loadServers() {
-  return readJson(SERVERS_FILE, null);
+  if (serversCache === undefined) serversCache = readJson(SERVERS_FILE, null);
+  return serversCache;
 }
 function saveServers(list) {
+  serversCache = list;
   writeJson(SERVERS_FILE, list);
 }
 function loadCreds() {
-  return readJson(CREDS_FILE, []);
+  if (credsCache === undefined) credsCache = readJson(CREDS_FILE, []);
+  return credsCache;
 }
 function saveCreds(list) {
+  credsCache = list;
   writeJson(CREDS_FILE, list);
 }
 
@@ -790,6 +796,20 @@ class SessionManager {
 
 const sessionManager = new SessionManager();
 
+// 空闲会话定期回收（默认 30 分钟无活动自动关闭；AGY_SSH_IDLE_TIMEOUT_MS=0 可禁用）
+const IDLE_TIMEOUT_MS = Number(process.env.AGY_SSH_IDLE_TIMEOUT_MS ?? 30 * 60 * 1000);
+if (IDLE_TIMEOUT_MS > 0) {
+  const reaper = setInterval(() => {
+    const now = Date.now();
+    for (const s of [...sessionManager.sessions.values()]) {
+      if (!s.running && now - s.lastActiveAt > IDLE_TIMEOUT_MS) {
+        sessionManager.close(s.id).catch(() => {});
+      }
+    }
+  }, 5 * 60 * 1000);
+  if (typeof reaper.unref === "function") reaper.unref();
+}
+
 /* ---------------- 内存级终端日志记录 (Antigravity 运行期间保留，关闭后自动随进程释放) ---------------- */
 const serverTerminalLogs = new Map(); // serverName -> Array<LogEntry>
 const MAX_TERMINAL_LOGS = Math.max(20, Math.min(500, Number(process.env.AGY_SSH_MAX_LOGS || 100)));
@@ -869,10 +889,10 @@ function readBody(req, maxBytes = 80 * 1024 * 1024) {
     req.on("end", () => {
       if (failed) return;
       try {
-        const str = Buffer.concat(chunks).toString("utf8");
-        resolve(JSON.parse(str || "{}"));
+        const str = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(str ? JSON.parse(str) : {});
       } catch {
-        resolve({});
+        reject(Object.assign(new Error("请求体 JSON 格式错误"), { statusCode: 400 }));
       }
     });
     req.on("error", (err) => {
@@ -1101,6 +1121,20 @@ const server = http.createServer(async (req, res) => {
     /* ---- 服务器 CRUD ---- */
     if (p === "/api/servers" && method === "GET")
       return json(res, { ok: true, servers: ensureServers() });
+
+    if (p === "/api/servers/import-ssh" && method === "POST") {
+      const imported = importSSHConfig();
+      const currentList = ensureServers();
+      const existingNames = new Set(currentList.map((s) => s.name));
+      const added = imported.filter((s) => !existingNames.has(s.name));
+      if (added.length > 0) {
+        const merged = [...currentList, ...added];
+        saveServers(merged);
+        audit({ action: "import-ssh-config", added: added.length });
+        return json(res, { ok: true, added: added.length, servers: merged });
+      }
+      return json(res, { ok: true, added: 0, servers: currentList });
+    }
 
     if (p === "/api/servers" && method === "POST") {
       const b = await readBody(req);
@@ -1350,7 +1384,7 @@ const server = http.createServer(async (req, res) => {
       if (action === "cleanup") {
         let closed = 0;
         for (const s of sessionManager.list()) {
-          if (s.state === "closed" || s.state === "error") closed += await sessionManager.close(s.id);
+          if (s.state === "closed" || s.state === "error" || s.state === "disconnected") closed += await sessionManager.close(s.id);
         }
         return json(res, { ok: true, closed });
       }
@@ -1872,7 +1906,7 @@ const server = http.createServer(async (req, res) => {
 
     return json(res, { error: "not found" }, 404);
   } catch (e) {
-    return json(res, { error: String(e?.message || e) }, 500);
+    return json(res, { ok: false, error: String(e?.message || e) }, e?.statusCode || 500);
   }
 });
 
