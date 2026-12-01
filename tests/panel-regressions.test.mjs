@@ -13,19 +13,19 @@ function logs() {
   const out = { replaceChildren() { children.length = 0; }, appendChild(x) { children.push(x); },
     get childElementCount() { return children.length; }, querySelector() { return null; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const ctx = vm.createContext({ current: { name: "A" }, panel: { open: true }, lastSyncServer: null,
-    lastSyncTimestamp: 0, renderedLogIds: new Set(), out,
+    lastSyncCursor: null, renderedLogIds: new Set(), out,
     api: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })),
     updateInputPrompt: (_user, host) => prompts.push(host), renderLogEntry: (x) => x,
     renderWelcomeBanner: () => ({}), trimTerminalLogs() {} });
   vm.runInContext(section(panel, "  let logRequestGeneration", "  function trimTerminalLogs") + "this.sync = syncTerminalLogs;", ctx);
   return { ctx, pending, prompts, children };
 }
-const reply = (host) => ({ ok: true, host, logs: [{ id: host, timestamp: host === "A" ? 30 : 20 }] });
+const reply = (host) => ({ ok: true, host, cursor: "stream:20", logs: [{ id: host, timestamp: host === "A" ? 30 : 20 }] });
 test("late response from another server cannot overwrite terminal or log cursor", async () => {
   const h = logs(); const a = h.ctx.sync(); h.ctx.current = { name: "B" }; const b = h.ctx.sync();
   h.pending[1].resolve(reply("B")); await b; h.pending[0].resolve(reply("A")); await a;
   assert.deepEqual(h.prompts, ["B"]); assert.deepEqual(h.children.map((x) => x.id), ["B"]);
-  assert.equal(h.ctx.lastSyncTimestamp, 20);
+  assert.equal(h.ctx.lastSyncCursor, "stream:20");
 });
 test("log polling is single-flight and recovers after errors; forced refresh supersedes earlier response", async () => {
   const h = logs(); const a = h.ctx.sync(); await h.ctx.sync(); assert.equal(h.pending.length, 1);
