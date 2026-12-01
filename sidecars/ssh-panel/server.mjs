@@ -1544,10 +1544,14 @@ function readSftpFileBounded(sftp, remotePath, maxBytes, timeoutMs = 30000) {
 }
 
 function sortFileItems(items) {
+  // Match localeCompare's default locale/options, but initialize the collator
+  // once per listing instead of for every comparison in an O(n log n) sort.
+  if (items.length < 2) return items;
+  const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   return items.sort((a, b) => {
     if (a.type === "dir" && b.type !== "dir") return -1;
     if (a.type !== "dir" && b.type === "dir") return 1;
-    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    return compareNames(a.name, b.name);
   });
 }
 
