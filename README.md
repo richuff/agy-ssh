@@ -168,7 +168,7 @@ Safety and lifecycle notes:
 ### Panel responsiveness
 
 - Sidebar/file-pane drag updates are coalesced into one write per animation frame; releasing the pointer flushes and saves the final pending size. Unchanged clamped sizes do not write styles again.
-- Terminal log entries are built off-DOM and inserted as one batch. Empty/duplicate-only polls avoid scroll-layout reads, and unchanged prompts avoid rebuilding HTML. Log polling pauses while the document is hidden and resumes immediately when visible; this does not disconnect SSH sessions.
+- Terminal log entries are built off-DOM and inserted as one batch. The panel deduplicates and applies its retention limit before ANSI conversion/DOM construction, avoiding work for entries that would immediately be trimmed. The cursor still advances across the full response; backend history retention is unchanged. Empty/duplicate-only polls avoid scroll-layout reads, and unchanged prompts avoid rebuilding HTML. Log polling pauses while the document is hidden and resumes immediately when visible; this does not disconnect SSH sessions.
 - Identical directory loads for the current selection share their latest in-flight request. Completed requests are not cached, so an explicit refresh still fetches fresh contents.
 - Run `npm test` for deterministic regressions. An optional Linux x64 Chromium comparison with a mocked API is documented in [tests/browser/README.md](tests/browser/README.md). Its operation counts are not a production FPS guarantee.
 
