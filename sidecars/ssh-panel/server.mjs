@@ -1296,8 +1296,20 @@ function getTerminalLogPage(serverName, cursor = null, since = 0) {
     }
     reset = cursor.slice(0, split) !== epoch || after > terminalLogSequence;
   }
-  const logs = cursor === null ? getTerminalLogs(serverName, since)
-    : (serverTerminalLogs.get(serverName) || []).filter((entry) => reset || entry.sequence > after);
+  let logs;
+  if (cursor === null) {
+    logs = getTerminalLogs(serverName, since);
+  } else {
+    const list = serverTerminalLogs.get(serverName) || [];
+    // Appends receive monotonically increasing global sequence numbers; each
+    // server retains that order. Locate only the unread tail, stopping at the
+    // first already-read entry instead of filtering the full retained history.
+    let start = reset ? 0 : list.length;
+    if (!reset) {
+      while (start > 0 && list[start - 1].sequence > after) start--;
+    }
+    logs = list.slice(start);
+  }
   return { logs, cursor: `${epoch}:${terminalLogSequence}`, reset };
 }
 
