@@ -314,6 +314,7 @@ function execSSHSpawn(server, command, cred, timeoutMs) {
     const host = server.hostname || server.name;
     const identity = (cred && cred.identityFile) || server.identityFile;
     if (identity) args.push("-i", identity.replace(/^~\//, homedir() + "/"));
+    if (server.proxyJump) args.push("-J", String(server.proxyJump));
     if (user) args.push(user + "@" + host);
     else args.push(host);
     args.push(command);
@@ -344,8 +345,11 @@ function execSSH(server, command, cred, timeoutMs = 30000) {
   const username = (cred && cred.username) || server.user;
   const password = cred && cred.password ? decrypt(cred.password) : "";
   if (password) {
-    if (!username) return Promise.resolve({ ok: false, err: "密码登录需要 SSH 用户名" });
+    if (!username) return Promise.resolve({ ok: false, code: -1, err: "密码登录需要 SSH 用户名" });
     return execSSHWithSsh2({ host, port, username, password }, command, timeoutMs);
+  }
+  if (server.proxyJump) {
+    return execSSHSpawn(server, command, cred, timeoutMs);
   }
   const idFile = (cred && cred.identityFile) || server.identityFile;
   const resolved = idFile ? idFile.replace(/^~[\\/]/, homedir() + path.sep) : "";
@@ -382,45 +386,58 @@ class PersistentSession {
     this.stream = null;
     this.reconnecting = false;
     this.stderrGraceTimer = null;
+    this.connectGen = 0;
+    this._cancelPendingInit = null;
   }
 
   async connect() {
     if (this.state === "closed") throw new Error("会话已关闭");
     if (this.state === "connected" && this.stream && this.client) return;
+    if (this.serverConfig?.proxyJump) {
+      throw new Error(`持久化会话暂不支持 ProxyJump (${this.serverConfig.proxyJump})，请改用一次性执行或直连配置`);
+    }
+    const myGen = ++this.connectGen;
     this.state = "connecting";
     return new Promise((resolve, reject) => {
       if (!ssh2) return reject(new Error("ssh2 库未加载，无法使用持久化会话"));
       const { Client } = ssh2;
       const conn = new Client();
       let connected = false;
+      let settled = false;
+      const failConnect = (err) => {
+        if (settled) return;
+        settled = true;
+        this._cancelPendingInit = null;
+        clearTimeout(timer);
+        try { conn.end(); } catch (_) {}
+        reject(err);
+      };
+      this._cancelPendingInit = () => failConnect(new Error("会话已关闭"));
 
       const timer = setTimeout(() => {
         if (!connected) {
-          try { conn.end(); } catch (e) {}
-          this.state = "error";
-          reject(new Error(`连接服务器 ${this.server} 超时 (15s)`));
+          if (this.state !== "closed") this.state = "error";
+          failConnect(new Error(`连接服务器 ${this.server} 超时 (15s)`));
         }
       }, 15000);
 
       conn.on("ready", () => {
         connected = true;
         clearTimeout(timer);
-        if (this.state === "closed") {
-          try { conn.end(); } catch (_) {}
-          return reject(new Error("会话已关闭"));
+        if (this.state === "closed" || myGen !== this.connectGen) {
+          return failConnect(new Error("会话已关闭"));
         }
         this.client = conn;
 
         // 打开非 PTY 交互式 Shell 流（纯净 stdout/stderr，免去终端 ANSI 控制码干扰）
         conn.shell(false, (err, stream) => {
           if (err) {
-            this.state = "error";
-            try { conn.end(); } catch (e) {}
-            return reject(err);
+            if (this.state !== "closed") this.state = "error";
+            return failConnect(err);
           }
-          if (this.state === "closed") {
-            try { stream.end(); conn.end(); } catch (_) {}
-            return reject(new Error("会话已关闭"));
+          if (this.state === "closed" || myGen !== this.connectGen) {
+            try { stream.end(); } catch (_) {}
+            return failConnect(new Error("会话已关闭"));
           }
 
           // 直接通过底层 stream 进行一次性哨兵同步，绝不走 this.run() 队列，避免重连时与 processQueue 死锁
@@ -432,6 +449,13 @@ class PersistentSession {
             initDone = true;
             clearTimeout(initTimer);
             stream.removeListener("data", onInitData);
+            if (this.state === "closed" || myGen !== this.connectGen) {
+              try { stream.end(); } catch (_) {}
+              return failConnect(new Error("会话已关闭"));
+            }
+            if (settled) return;
+            settled = true;
+            this._cancelPendingInit = null;
             this.stdoutBuf = "";
             this.stderrBuf = "";
             if (cwdVal) this.cwd = cwdVal;
@@ -453,6 +477,12 @@ class PersistentSession {
             resolve(this);
           };
           const initTimer = setTimeout(() => finishInit(null), 5000);
+          this._cancelPendingInit = () => {
+            clearTimeout(initTimer);
+            stream.removeListener("data", onInitData);
+            try { stream.end(); } catch (_) {}
+            failConnect(new Error("会话已关闭"));
+          };
           const onInitData = (d) => {
             initBuf = appendBounded(initBuf, d.toString("utf8"));
             const marker = initSentinel + ":";
@@ -694,6 +724,11 @@ class PersistentSession {
 
   close() {
     this.state = "closed";
+    this.connectGen++;
+    if (this._cancelPendingInit) {
+      try { this._cancelPendingInit(); } catch (_) {}
+      this._cancelPendingInit = null;
+    }
     if (this.stderrGraceTimer) {
       clearTimeout(this.stderrGraceTimer);
       this.stderrGraceTimer = null;
@@ -1183,23 +1218,20 @@ function isAllowedOrigin(origin) {
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
-  const reqToken = String(req.headers["x-agy-ssh-token"] || "");
-  const tokenOk = reqToken === API_TOKEN;
-  if (origin && !isAllowedOrigin(origin) && !tokenOk) {
-    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-    return res.end(JSON.stringify({ ok: false, error: "Forbidden origin" }));
-  }
   if (origin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Agy-Ssh-Token");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+  // 预检请求不携带自定义令牌值，必须先于鉴权放行，再由实际请求严格校验令牌
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
 
   const u = new URL(req.url, "http://127.0.0.1");
   const p = u.pathname;
   const method = req.method;
+  const reqToken = String(req.headers["x-agy-ssh-token"] || "");
+  const tokenOk = reqToken === API_TOKEN;
   if (p !== "/api/status" && origin && !tokenOk) {
     return json(res, { ok: false, error: "Unauthorized: missing or invalid X-Agy-Ssh-Token" }, 401);
   }

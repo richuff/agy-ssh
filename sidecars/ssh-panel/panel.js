@@ -2,13 +2,28 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
+  const PANEL_VERSION = "20261126-v7";
+  const ROOT_ID = "__agy_ssh_root__";
+  const ITEM_ID = "__agy_ssh_item__";
+  const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
+  const API = "http://127.0.0.1:" + API_PORT;
+  const API_TOKEN = window.__AGY_SSH_TOKEN__ || "";
+
+  const existingRoot = document.getElementById(ROOT_ID);
+  if (
+    existingRoot &&
+    existingRoot.dataset.version === PANEL_VERSION &&
+    existingRoot.dataset.port === String(API_PORT) &&
+    existingRoot.dataset.token === API_TOKEN
+  ) {
+    document.querySelectorAll(`#${ROOT_ID} input`).forEach((i) => i.classList.add("no-focus-ring"));
+    window.__agy_ssh_ver = PANEL_VERSION;
+    return "already-injected";
+  }
+
   if (window.__agy_ssh_cleanup) {
     try { window.__agy_ssh_cleanup(); } catch (e) {}
   }
-  const ROOT_ID = "__agy_ssh_root__";
-  const ITEM_ID = "__agy_ssh_item__";
-  const API = "http://127.0.0.1:" + (window.__AGY_SSH_PORT__ || 18761);
-  const API_TOKEN = window.__AGY_SSH_TOKEN__ || "";
 
   const style = document.createElement("style");
   style.id = "__agy_ssh_style__";
@@ -656,7 +671,6 @@
     document.head.appendChild(style);
   }
 
-  const PANEL_VERSION = "20261126-v7";
   const DEFAULT_MAX_LOGS = 100;
   function getMaxTerminalLogs() {
     try {
@@ -696,14 +710,8 @@
   let filesWidth = getSavedNum("as_files_width", 320, 220, 560);
   let filesHeight = getSavedNum("as_files_height", 230, 150, 460);
 
-  const existingRoot = document.getElementById(ROOT_ID);
   let wasModalOpen = false;
   if (existingRoot) {
-    if (existingRoot.dataset.version === PANEL_VERSION) {
-      document.querySelectorAll(`#${ROOT_ID} input`).forEach((i) => i.classList.add("no-focus-ring"));
-      window.__agy_ssh_ver = PANEL_VERSION;
-      return "already-injected";
-    }
     wasModalOpen = existingRoot.querySelector(".as-panel")?.hasAttribute("open") || false;
     existingRoot.remove();
     document.getElementById(ITEM_ID)?.remove();
@@ -742,6 +750,8 @@
   const root = document.createElement("div");
   root.id = ROOT_ID;
   root.dataset.version = PANEL_VERSION;
+  root.dataset.port = String(API_PORT);
+  root.dataset.token = API_TOKEN;
   root.style.setProperty("--sidebar-w", sidebarWidth + "px");
   root.style.setProperty("--files-w", filesWidth + "px");
   root.style.setProperty("--files-h", filesHeight + "px");
