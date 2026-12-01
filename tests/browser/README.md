@@ -93,4 +93,26 @@ The input counter instruments native input/button `disabled` setters for element
 
 Search waits at most for the next scheduled animation frame rather than using a fixed debounce. Events occurring in different frames still render separately. The list cache avoids replacing identical HTML, not building the HTML string or fetching configurations; state rendering still scans the mounted rows. No connection tests or API results are cached by this optimization. All browser harnesses use the same optional `runtime.mjs`.
 
+### Bounded download Base64 conversion
+
+```sh
+node tests/browser/panel-download-decoding.mjs
+# Default baseline is the PR21 merge:
+node tests/browser/panel-download-decoding.mjs d21a4aa
+```
+
+The harness downloads an 8 MiB + 2 byte binary fixture through the real panel action and browser download mechanism, with a mocked API. It tests native `Uint8Array.fromBase64`, forced `atob` fallback, and forced `atob` plus timer fallback. Observed with Chromium 158.0.8127.0 on 2026-12-01:
+
+| Decode workload | Before | Native path | atob fallback | Timer fallback |
+| --- | ---: | ---: | ---: | ---: |
+| Maximum encoded characters per decode call | 11,184,816 | 1,048,576 | 1,048,576 | 1,048,576 |
+| Native decode calls | 0 | 11 | 0 | 0 |
+| atob calls | 1 | 0 | 11 | 11 |
+| JS charCodeAt calls | 8,388,610 | 0 | 8,388,610 | 8,388,610 |
+| Between-chunk task yields | 0 | 10 | 10 | 10 |
+
+All downloaded files match the original SHA-256 (`8a4e31022a71fb19402875fb7f314e2988492a899af1071aef8d7b7f334d9291`). Each mode also verifies empty downloads, malformed-response failure without a partial download, and literal request paths. Native/legacy methods are instrumented for operation counts, not throughput timing. Node regressions cover all byte values, padded/unpadded and whitespace-compatible data, chunk boundaries, invalid data/padding, scheduler/timer paths, concurrent buffers, and legacy endpoint fallback.
+
+The chunk size bounds conversion work (up to 768 KiB of decoded bytes per full chunk), **not elapsed task duration or frame rate**. The fallback still copies all bytes, but in separate tasks. Yielding may increase total latency, particularly with timer clamping or a background tab. Full response fetching/JSON parsing, whitespace normalization, output allocation, and Blob construction are not streamed or eliminated; there is no total-memory claim. The API and remote file limits are unchanged. All browser downloads use the synthetic fixture, not a real SSH/SFTP server.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
