@@ -4,20 +4,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
-import { brotliDecompressSync } from "node:zlib";
-const require = createRequire(resolve(".cache/perf/package.json"));
-const { chromium } = require("playwright-core");
-const binary = require("@sparticuz/chromium").default;
-// The npm binary includes NSS/NSPR libraries; minimal Linux images may lack them.
-const libs = fs.mkdtempSync(join(tmpdir(), "agy-panel-libs-"));
-const bundledLibs = resolve(dirname(require.resolve("@sparticuz/chromium")), "../bin/al2023.tar.br");
-fs.writeFileSync(join(libs, "libs.tar"), brotliDecompressSync(fs.readFileSync(bundledLibs)));
-execFileSync("tar", ["-xf", join(libs, "libs.tar"), "-C", libs]);
-const browser = await chromium.launch({ executablePath: await binary.executablePath(), args: binary.args, headless: true,
-  env: { ...process.env, LD_LIBRARY_PATH: [join(libs, "lib"), process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") } });
+import { launchBrowser } from "./runtime.mjs";
+const runtime = await launchBrowser();
+const { browser } = runtime;
 async function measure(source) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
@@ -135,6 +124,5 @@ try {
   console.log(JSON.stringify({ browser: browser.version(), baselineRef, baseline, current,
     note: "Operation counts on a synthetic local fixture, not production FPS. Single-sample timing is diagnostic only." }, null, 2));
 } finally {
-  await browser.close();
-  fs.rmSync(libs, { recursive: true, force: true });
+  await runtime.close();
 }

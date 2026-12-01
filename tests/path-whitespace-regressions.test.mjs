@@ -56,7 +56,7 @@ test("panel joins and navigates whitespace-bearing directory names exactly", () 
 test("panel directory requests preserve path whitespace", async () => {
   let requested;
   const ctx = vm.createContext({ current: { name: "A" }, serviceAvailable: true, filesLoading: false,
-    fileListEl: {}, fileSummaryEl: {}, filePathInput: {}, dropTargetDir: {}, currentFileDir: "~", currentServerCwd: "~",
+    fileListEl: {}, fileSummaryEl: {}, filePagination: {}, filePathInput: {}, dropTargetDir: {}, currentFileDir: "~", currentServerCwd: "~",
     fileCredentialPayload: () => ({}), renderControls() {}, renderFileList() {}, esc: String,
     api: async (_url, opts) => { requested = opts.body.path; return { ok: true, path: requested, items: [] }; } });
   vm.runInContext(section(panel, "  let fileRequestGeneration", "  function renderFileList(") + "this.load=loadRemoteFiles;", ctx);
