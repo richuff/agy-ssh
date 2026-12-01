@@ -102,15 +102,16 @@ When chatting with Antigravity models or delegating to agents, the following too
 | Tool | Parameters | Description |
 |---|---|---|
 | `ssh_list_servers` | None | Lists all saved and imported SSH servers |
-| `ssh_session_start` | `server`, `name` (optional) | Starts a persistent shell session on the server |
-| `ssh_session_send` | `session`, `command`, `timeout` | Sends a command to a persistent session, retaining state |
-| `ssh_session_list` | None | Lists active persistent sessions with cwd and status |
-| `ssh_session_close` | `session` (optional) | Closes a specific session or all sessions |
-| `ssh_execute` | `server`, `command`, `timeout` | Executes command on remote server (reuses session by default) |
+| `ssh_session_start` | `server`, `name` (optional), `alias` (optional) | Starts a persistent shell session and returns ID + short alias |
+| `ssh_session_send` | `session`, `command`, `timeout`, `verbose`, `maxOutputChars` | Sends a command to a persistent session (ID or alias) |
+| `ssh_session_list` | `server` (optional) | Lists active persistent sessions with alias, cwd, and status |
+| `ssh_session_close` | `session` | Closes a specific session (ID or alias) or `'all'` |
+| `ssh_execute` | `server`, `command`, `cwd`, `timeout`, `verbose`, `maxOutputChars` | Executes command on remote server (reuses session by default) |
+| `ssh_exec_batch` | `server`, `commands[]`, `timeout`, `stopOnError`, `maxOutputChars` | Executes up to 20 commands sequentially with per-command exit codes |
 | `ssh_health_check` | `server`, `detailed` | Inspects remote CPU, memory, disk, and load |
 | `ssh_upload` | `server`, `localPath`, `remotePath` | SFTP upload local file to remote host |
 | `ssh_download` | `server`, `remotePath`, `localPath` | SFTP download remote file to local machine |
-| `ssh_history` | `limit`, `server` | Views command execution and audit log |
+| `ssh_history` | `limit`, `server`, `search`, `success` | Views command execution and audit log |
 
 ---
 
@@ -122,7 +123,12 @@ The internal daemon runs locally on `127.0.0.1:18761`:
 |---|---|---|
 | `/api/status` | GET | Service status, server count, and active session count |
 | `/api/servers` | GET, POST, PUT, DELETE | Server configuration management |
+| `/api/servers/import-ssh` | POST | Incrementally import hosts from `~/.ssh/config` |
 | `/api/credentials` | GET, POST, DELETE | Credential and auth profile management |
+| `/api/exec/batch` | POST | Execute multiple commands sequentially in one session |
+| `/api/terminal/logs` | GET, DELETE | Query or clear in-memory terminal logs |
+| `/api/files/*` | GET, POST | Remote file explorer (`list`, `upload`, `mkdir`, `delete`, `read`) |
+| `/api/known-hosts/remove` | POST | Remove a host entry from `~/.ssh/known_hosts` |
 | `/api/exec` | POST | Execute command via persistent session pool |
 | `/api/sessions/start` | POST | Explicitly spawn interactive persistent session |
 | `/api/sessions/send` | POST | Send command to persistent session `{ session, command }` |

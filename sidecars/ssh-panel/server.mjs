@@ -37,7 +37,7 @@ const require = createRequire(import.meta.url);
 let ssh2 = null;
 try { ssh2 = require("ssh2"); } catch (e) { console.error("[agy-ssh] ssh2 未加载:", e.message); }
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync, rmSync, readdirSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -133,20 +133,39 @@ function saveCreds(list) {
   writeJson(CREDS_FILE, list);
 }
 
-/* ---------------- 首次从 ~/.ssh/config 导入 ---------------- */
-function importSSHConfig() {
-  const f = path.join(homedir(), ".ssh", "config");
-  if (!existsSync(f)) return [];
-  const text = readFileSync(f, "utf8");
-  const out = [];
+/* ---------------- 首次/增量从 ~/.ssh/config 导入 (支持 Include 与 ProxyJump) ---------------- */
+function parseSSHConfigFile(filePath, out, visited, depth = 0) {
+  if (depth > 3 || visited.has(filePath) || !existsSync(filePath)) return;
+  visited.add(filePath);
+  const text = readFileSync(filePath, "utf8");
   let cur = null;
+  const sshDir = path.join(homedir(), ".ssh");
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const m = line.match(/^(\S+)\s+(.+)$/);
     if (!m) continue;
     const k = m[1].toLowerCase(), v = m[2].trim();
-    if (k === "host") {
+    if (k === "include") {
+      if (cur) { out.push(cur); cur = null; }
+      for (const pat of v.split(/\s+/)) {
+        const cleanPat = pat.replace(/^"|"$/g, "").replace(/^~(?=[\\/]|$)/, homedir());
+        const absPat = path.isAbsolute(cleanPat) ? cleanPat : path.join(sshDir, cleanPat);
+        if (absPat.includes("*")) {
+          const dir = path.dirname(absPat);
+          const baseRe = new RegExp("^" + path.basename(absPat).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+          if (existsSync(dir)) {
+            try {
+              for (const entry of readdirSync(dir)) {
+                if (baseRe.test(entry)) parseSSHConfigFile(path.join(dir, entry), out, visited, depth + 1);
+              }
+            } catch {}
+          }
+        } else {
+          parseSSHConfigFile(absPat, out, visited, depth + 1);
+        }
+      }
+    } else if (k === "host") {
       if (cur) out.push(cur);
       cur = { name: v, hostname: v, user: "", port: 22, identityFile: "" };
     } else if (cur) {
@@ -154,10 +173,17 @@ function importSSHConfig() {
       else if (k === "user") cur.user = v;
       else if (k === "port") cur.port = Number(v) || 22;
       else if (k === "identityfile") cur.identityFile = v.replace(/^"|"$/g, "");
+      else if (k === "proxyjump") cur.proxyJump = v;
     }
   }
   if (cur) out.push(cur);
-  return out.filter((s) => s.name !== "*");
+}
+
+function importSSHConfig() {
+  const f = path.join(homedir(), ".ssh", "config");
+  const out = [];
+  parseSSHConfigFile(f, out, new Set(), 0);
+  return out.filter((s) => s.name && !s.name.includes("*"));
 }
 
 function ensureServers() {
@@ -302,12 +328,12 @@ function execSSHSpawn(server, command, cred, timeoutMs) {
     p.on("close", (code) => {
       if (done) return;
       done = true; clearTimeout(timer);
-      resolve({ ok: code === 0, code, out, err });
+      resolve({ ok: code === 0, code: code ?? -1, out, err });
     });
     p.on("error", (e) => {
       if (done) return;
       done = true; clearTimeout(timer);
-      resolve({ ok: false, out, err: e.message });
+      resolve({ ok: false, code: -1, out, err: e.message });
     });
   });
 }
@@ -396,28 +422,53 @@ class PersistentSession {
             try { stream.end(); conn.end(); } catch (_) {}
             return reject(new Error("会话已关闭"));
           }
-          this.stream = stream;
-          this.state = "connected";
-          this.lastActiveAt = Date.now();
 
-          stream.on("data", (d) => {
-            this.stdoutBuf = appendBounded(this.stdoutBuf, d.toString("utf8"));
-            this.checkCompletion();
-          });
-          stream.stderr.on("data", (d) => {
-            this.stderrBuf = appendBounded(this.stderrBuf, d.toString("utf8"));
-            this.checkCompletion();
-          });
-          stream.on("close", () => {
-            this.stream = null;
-            if (this.state !== "closed") this.state = "disconnected";
-          });
-
-          // 通过静默哨兵命令同步等待登录脚本/欢迎词输出完毕，消除固定延时竞态
-          this.run("pwd", 5000).then((init) => {
-            if (init && init.cwd) this.cwd = init.cwd;
+          // 直接通过底层 stream 进行一次性哨兵同步，绝不走 this.run() 队列，避免重连时与 processQueue 死锁
+          const initSentinel = "__AGY_INIT_" + randomUUID().replace(/-/g, "").slice(0, 8) + "__";
+          let initBuf = "";
+          let initDone = false;
+          const finishInit = (cwdVal) => {
+            if (initDone) return;
+            initDone = true;
+            clearTimeout(initTimer);
+            stream.removeListener("data", onInitData);
+            this.stdoutBuf = "";
+            this.stderrBuf = "";
+            if (cwdVal) this.cwd = cwdVal;
+            this.stream = stream;
+            this.state = "connected";
+            this.lastActiveAt = Date.now();
+            stream.on("data", (d) => {
+              this.stdoutBuf = appendBounded(this.stdoutBuf, d.toString("utf8"));
+              this.checkCompletion();
+            });
+            stream.stderr.on("data", (d) => {
+              this.stderrBuf = appendBounded(this.stderrBuf, d.toString("utf8"));
+              this.checkCompletion();
+            });
+            stream.on("close", () => {
+              this.stream = null;
+              if (this.state !== "closed") this.state = "disconnected";
+            });
             resolve(this);
-          }).catch(() => resolve(this));
+          };
+          const initTimer = setTimeout(() => finishInit(null), 5000);
+          const onInitData = (d) => {
+            initBuf = appendBounded(initBuf, d.toString("utf8"));
+            const marker = initSentinel + ":";
+            const idx = initBuf.indexOf(marker);
+            if (idx !== -1) {
+              const rest = initBuf.slice(idx + marker.length);
+              const nl = rest.indexOf("\n");
+              if (nl !== -1) finishInit(rest.slice(0, nl).trim());
+            }
+          };
+          stream.on("data", onInitData);
+          try {
+            stream.write(`printf "\\n${initSentinel}:%s\\n" "$PWD"\n`);
+          } catch (_) {
+            finishInit(null);
+          }
         });
       });
 
@@ -646,6 +697,29 @@ class PersistentSession {
     if (this.stderrGraceTimer) {
       clearTimeout(this.stderrGraceTimer);
       this.stderrGraceTimer = null;
+    }
+    const pending = [];
+    if (this.currentTask) {
+      clearTimeout(this.currentTask.timer);
+      pending.push(this.currentTask);
+    }
+    for (const t of this.queue) {
+      if (t !== this.currentTask) pending.push(t);
+    }
+    this.currentTask = null;
+    this.running = false;
+    this.queue = [];
+    for (const t of pending) {
+      try {
+        t.resolve({
+          ok: false,
+          code: -1,
+          stdout: "",
+          stderr: "会话已关闭",
+          cwd: this.cwd,
+          ms: Date.now() - t.startAt,
+        });
+      } catch (_) {}
     }
     try { this.stream?.write("exit\n"); } catch (e) {}
     try { this.stream?.end(); } catch (e) {}
@@ -939,7 +1013,20 @@ async function getSftpContext(serverName, rawBody = {}) {
   await session.ensureReady();
   if (!session.client) throw new Error("SSH 客户端未就绪");
   const sftp = await new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error("打开 SFTP 子系统超时 (15s)"));
+      }
+    }, 15000);
     session.client.sftp((err, handle) => {
+      if (settled) {
+        try { handle?.end(); } catch {}
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
       if (err) reject(err);
       else resolve(handle);
     });
@@ -1081,15 +1168,24 @@ function cleanServer(s) {
   };
 }
 
+const API_TOKEN = randomBytes(24).toString("hex");
+function clampTimeout(val, def = 30000) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return def;
+  return Math.max(1000, Math.min(600000, Math.floor(n)));
+}
+
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   if (origin === "null") return true;
-  return /^(?:file:\/\/|vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$)/i.test(origin);
+  return /^(?:file:\/\/|vscode-file:\/\/|vscode-webview:\/\/|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$)/i.test(origin);
 }
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
-  if (origin && !isAllowedOrigin(origin)) {
+  const reqToken = String(req.headers["x-agy-ssh-token"] || "");
+  const tokenOk = reqToken === API_TOKEN;
+  if (origin && !isAllowedOrigin(origin) && !tokenOk) {
     res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
     return res.end(JSON.stringify({ ok: false, error: "Forbidden origin" }));
   }
@@ -1097,13 +1193,16 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Agy-Ssh-Token");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
 
   const u = new URL(req.url, "http://127.0.0.1");
   const p = u.pathname;
   const method = req.method;
+  if (p !== "/api/status" && origin && !tokenOk) {
+    return json(res, { ok: false, error: "Unauthorized: missing or invalid X-Agy-Ssh-Token" }, 401);
+  }
 
   try {
     /* ---- 状态 ---- */
@@ -1318,7 +1417,7 @@ const server = http.createServer(async (req, res) => {
       if (!s) return json(res, { ok: false, error: "会话未找到或已关闭: " + sid }, 404);
 
       const t0 = Date.now();
-      const r = await s.run(command, Number(b.timeout) || 30000);
+      const r = await s.run(command, clampTimeout(b.timeout));
       const ms = Date.now() - t0;
       audit({ session: sid, server: s.server, command, ok: r.ok, ms });
       pushHistory({ server: s.server, command, ok: r.ok, ms, out: (r.stdout || "").slice(0, 500) });
@@ -1428,7 +1527,7 @@ const server = http.createServer(async (req, res) => {
       // 如果明确指定一次性执行模式 (oneShot)
       if (b.oneShot === true) {
         const t0 = Date.now();
-        const r = await execSSH(srv, command, cred, Number(b.timeout) || 30000);
+        const r = await execSSH(srv, command, cred, clampTimeout(b.timeout));
         const ms = Date.now() - t0;
         audit({ server: name, credential: cred?.name || null, command, ok: r.ok, ms });
         pushHistory({ server: name, command, ok: r.ok, ms, out: (r.out || "").slice(0, 500) });
@@ -1456,7 +1555,7 @@ const server = http.createServer(async (req, res) => {
           ...b,
         });
         const t0 = Date.now();
-        const r = await s.run(command, Number(b.timeout) || 30000);
+        const r = await s.run(command, clampTimeout(b.timeout));
         const ms = Date.now() - t0;
         audit({ server: name, session: s.id, command, ok: r.ok, ms });
         pushHistory({ server: name, session: s.id, command, ok: r.ok, ms, out: (r.stdout || "").slice(0, 500) });
@@ -1479,7 +1578,7 @@ const server = http.createServer(async (req, res) => {
         // 如果持久化会话遇到问题，回退到一次性 SSH 执行并返回
         console.warn("[agy-ssh] 会话执行异常，回退一次性执行:", err.message);
         const t0 = Date.now();
-        const r = await execSSH(srv, command, cred, Number(b.timeout) || 30000);
+        const r = await execSSH(srv, command, cred, clampTimeout(b.timeout));
         const ms = Date.now() - t0;
         audit({ server: name, command, ok: r.ok, ms, fallback: true });
         pushHistory({ server: name, command, ok: r.ok, ms, out: (r.out || "").slice(0, 500) });
@@ -1527,7 +1626,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      const perTimeout = Number(b.timeout) || 30000;
+      const perTimeout = clampTimeout(b.timeout);
       const stopOnError = b.stopOnError === true;
       const user = (cred && cred.username) || srv.user || "user";
       const host = srv.hostname || srv.name;
@@ -1755,8 +1854,8 @@ const server = http.createServer(async (req, res) => {
       const PROTECTED_DIRS = new Set(["/", "/home", "/root", "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/opt", "/boot", "/dev", "/proc", "/sys"]);
       try {
         const { session, sftp } = await getSftpContext(srvName, b);
-        const homeDir = await sftpRealpath(sftp, ".").catch(() => "");
-        const resolvedTarget = await resolveRemotePath(sftp, session, targetPath);
+        const homeDir = path.posix.normalize(await sftpRealpath(sftp, ".").catch(() => ""));
+        const resolvedTarget = path.posix.normalize(await resolveRemotePath(sftp, session, targetPath));
         if (PROTECTED_DIRS.has(resolvedTarget) || (homeDir && resolvedTarget === homeDir)) {
           try { sftp.end(); } catch {}
           return json(res, { ok: false, error: `禁止删除受保护目录: ${resolvedTarget}` }, 400);
@@ -1912,7 +2011,7 @@ const server = http.createServer(async (req, res) => {
 
 const PORT = Number(process.env.AGY_SSH_PORT) || 18761;
 server.listen(PORT, "127.0.0.1", () => {
-  try { writeFileSync(PORT_FILE, JSON.stringify({ port: PORT, pid: process.pid })); } catch (e) {}
+  try { writeFileSync(PORT_FILE, JSON.stringify({ port: PORT, pid: process.pid, token: API_TOKEN })); } catch (e) {}
   console.log("[agy-ssh] API 监听 http://127.0.0.1:" + PORT);
 });
 server.on("error", (e) => {

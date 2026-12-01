@@ -3,7 +3,7 @@
     "ssh-manager": {
       "command": "node",
       "args": [
-        "C:\\Users\\demo\\.gemini\\config\\plugins\\agy-ssh\\mcp-server.mjs"
+        "mcp-server.mjs"
       ]
     }
   }
