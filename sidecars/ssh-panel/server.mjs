@@ -38,7 +38,7 @@ const require = createRequire(import.meta.url);
 let ssh2 = null;
 try { ssh2 = require("ssh2"); } catch (e) { console.error("[agy-ssh] ssh2 未加载:", e.message); }
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync, rmSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync, rmSync, readdirSync, lstatSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,10 +101,35 @@ function decrypt(stored) {
 }
 
 /* ---------------- 存储 ---------------- */
-function readJson(file, def) {
-  if (!existsSync(file)) return def;
-  try { return JSON.parse(readFileSync(file, "utf8")); }
-  catch { return def; }
+function readJson(file, def, validate) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      try {
+        lstatSync(file);
+      } catch (statErr) {
+        if (statErr.code === "ENOENT") return def;
+        throw statErr;
+      }
+      // A dangling symlink is an existing user configuration, not first run.
+    }
+    throw err;
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`JSON 文件损坏，未覆盖原文件: ${file}`, { cause: err });
+  }
+  if (validate && !validate(value)) {
+    throw new Error(`JSON 文件结构无效，未覆盖原文件: ${file}`);
+  }
+  return value;
+}
+function isRecordList(value) {
+  return Array.isArray(value) && value.every((item) => item !== null && typeof item === "object" && !Array.isArray(item));
 }
 function writeJson(file, obj) {
   const temp = file + "." + randomUUID() + ".tmp";
@@ -119,7 +144,7 @@ function writeJson(file, obj) {
 let serversCache = undefined;
 let credsCache = undefined;
 function loadServers() {
-  if (serversCache === undefined) serversCache = readJson(SERVERS_FILE, null);
+  if (serversCache === undefined) serversCache = readJson(SERVERS_FILE, null, isRecordList);
   return structuredClone(serversCache);
 }
 function saveServers(list) {
@@ -128,7 +153,7 @@ function saveServers(list) {
   serversCache = snapshot;
 }
 function loadCreds() {
-  if (credsCache === undefined) credsCache = readJson(CREDS_FILE, []);
+  if (credsCache === undefined) credsCache = readJson(CREDS_FILE, [], isRecordList);
   return structuredClone(credsCache);
 }
 function saveCreds(list) {
@@ -232,11 +257,19 @@ function audit(entry) {
 let historyCache = null;
 let historyWriteTimer = null;
 function readHistory() {
-  if (!historyCache) historyCache = readJson(HISTORY_FILE, []);
+  if (!historyCache) historyCache = readJson(HISTORY_FILE, [], isRecordList);
   return historyCache;
 }
 function pushHistory(entry) {
-  const h = readHistory();
+  let h;
+  try {
+    h = readHistory();
+  } catch (err) {
+    // History is ancillary: a read error after command completion must not enter
+    // the exec handler's retry/fallback path or overwrite the damaged file.
+    console.error("[agy-ssh] 历史记录读取失败，跳过记录:", err.message);
+    return;
+  }
   h.unshift({ at: Date.now(), ...entry });
   if (h.length > 100) h.length = 100;
   if (!historyWriteTimer) {
@@ -273,6 +306,20 @@ function connectionCredential(server, body = {}) {
 
 /* ---------------- 一次性 SSH 执行（回退/测试用） ---------------- */
 let knownHostsCache = null;
+function loadKnownHostPins() {
+  if (!knownHostsCache) {
+    knownHostsCache = readJson(KNOWN_HOSTS_FILE, {}, (value) => value !== null &&
+      typeof value === "object" && !Array.isArray(value) &&
+      Object.values(value).every((pin) => typeof pin === "string" && pin.length > 0));
+  }
+  return knownHostsCache;
+}
+function rememberHostPin(hostId, fingerprint) {
+  const next = { ...loadKnownHostPins(), [hostId]: fingerprint };
+  writeJson(KNOWN_HOSTS_FILE, next);
+  knownHostsCache = next;
+}
+
 function matchKnownHostPattern(patternField, host, port = 22, allowPatterns = false) {
   const pNum = Number(port) || 22;
   const targets = pNum === 22 ? [host, `[${host}]:22`] : [`[${host}]:${pNum}`];
@@ -350,15 +397,14 @@ function createHostVerifier(host, port = 22) {
           if (parts[2] === rawB64) trustedBySystem = true;
         }
       }
-      if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+      loadKnownHostPins();
       if (knownHostsCache[hostId]) {
         const ok = knownHostsCache[hostId] === fp;
         if (!ok) console.warn(`[agy-ssh] 主机密钥指纹不匹配 (${hostId})，已拒绝连接！`);
         return ok;
       }
       if (trustedBySystem) {
-        knownHostsCache[hostId] = fp;
-        writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+        rememberHostPin(hostId, fp);
         return true;
       }
       if (matchedAny) {
@@ -366,8 +412,7 @@ function createHostVerifier(host, port = 22) {
         return false;
       }
       // 首次连接（TOFU）：记录指纹供后续校验
-      knownHostsCache[hostId] = fp;
-      writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+      rememberHostPin(hostId, fp);
       return true;
     } catch (e) {
       console.error("[agy-ssh] hostVerifier 异常:", e.message);
@@ -2448,11 +2493,16 @@ async function handleHttpRequest(req, res) {
       }
 
       // 同步清理插件私有指纹库 (~/.agy-ssh/known_hosts.json) 与内存缓存
-      if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+      loadKnownHostPins();
       let removedStore = 0;
       const k = `${host}:${port}`;
-      if (knownHostsCache[k]) { delete knownHostsCache[k]; removedStore++; }
-      if (removedStore > 0) writeJson(KNOWN_HOSTS_FILE, knownHostsCache);
+      if (knownHostsCache[k]) {
+        const next = { ...knownHostsCache };
+        delete next[k];
+        writeJson(KNOWN_HOSTS_FILE, next);
+        knownHostsCache = next;
+        removedStore++;
+      }
 
       // 同步清理系统 ~/.ssh/known_hosts
       const kh = path.join(homedir(), ".ssh", "known_hosts");
