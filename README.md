@@ -193,6 +193,10 @@ Safety and lifecycle notes:
 
 ---
 
+## Release readiness
+
+See [RELEASE_GATE.md](RELEASE_GATE.md) for the scope freeze and required Linux/Windows Node 22/24 checks, explicit skip coverage, browser comparisons and real Antigravity/SSH acceptance checklist. Passing Linux/mock tests alone is not release approval; this repository version is not automatically tagged or declared stable by a test count.
+
 ## License
 
 [MIT License](LICENSE) © [richuff](https://github.com/richuff)

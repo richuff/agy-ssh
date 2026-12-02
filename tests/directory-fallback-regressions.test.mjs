@@ -1,3 +1,4 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -5,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
-const hasShell = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
+const hasShell = process.platform !== "win32" && spawnSync("sh", ["-c", "exit 0"]).status === 0;
 function section(from, to) {
   const a = source.indexOf(from), b = source.indexOf(to, a); assert.ok(a >= 0 && b > a); return source.slice(a, b);
 }

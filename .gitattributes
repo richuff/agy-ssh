@@ -1,0 +1,5 @@
+# Executable/test source has one checkout representation on every platform.
+*.js text eol=lf
+*.mjs text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

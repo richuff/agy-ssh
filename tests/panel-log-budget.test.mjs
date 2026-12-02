@@ -1,8 +1,8 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const panel = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const panel = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 const start = panel.indexOf("  let logRequestGeneration");
 const end = panel.indexOf("  function renderCurrent()", start);
 assert.ok(start >= 0 && end > start);

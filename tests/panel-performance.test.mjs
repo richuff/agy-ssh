@@ -1,8 +1,8 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const panel = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const panel = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 function section(from, to) {
   const a = panel.indexOf(from), b = panel.indexOf(to, a); assert.ok(a >= 0 && b > a); return panel.slice(a, b);
 }

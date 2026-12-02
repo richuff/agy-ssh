@@ -1,11 +1,11 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
-const panel = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
+const panel = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 function section(src, from, to) {
   const a = src.indexOf(from), b = src.indexOf(to, a);
   assert.ok(a >= 0 && b > a);

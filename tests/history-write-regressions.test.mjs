@@ -1,3 +1,4 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 function section(from, to) { const a = source.indexOf(from), b = source.indexOf(to, a); assert.ok(a >= 0 && b > a); return source.slice(a, b); }
 const historyCode = section("let historyCache =", "function connectionCredential(");
 const shutdownCode = section("let shuttingDown = false;", 'process.on("SIGTERM"');

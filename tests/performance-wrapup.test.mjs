@@ -1,9 +1,9 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const panelSource = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
-const serverSource = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const panelSource = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
+const serverSource = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 function section(source, from, to) { const a = source.indexOf(from), b = source.indexOf(to, a); assert.ok(a >= 0 && b > a); return source.slice(a, b); }
 function sorter(locale) {
   let builds = 0, comparisons = 0;
