@@ -617,8 +617,9 @@ class PersistentSession {
       if (!ssh2) return reject(new Error("ssh2 库未加载，无法使用持久化会话"));
       const { Client } = ssh2;
       const conn = new Client();
-      let connected = false;
       let settled = false;
+      let openingStream = null;
+      let cleanupInit = () => {};
       let hostKeyRejected = false;
       const failConnect = (err) => {
         if (settled) return;
@@ -628,8 +629,15 @@ class PersistentSession {
           });
         }
         settled = true;
+        cleanupInit();
         this._cancelPendingInit = null;
         clearTimeout(timer);
+        if (myGen === this.connectGen) {
+          this.connectGen++;
+          this.client = null;
+          this.stream = null;
+        }
+        try { openingStream?.end(); } catch (_) {}
         try { conn.end(); } catch (_) {}
         reject(err);
       };
@@ -642,113 +650,108 @@ class PersistentSession {
         }
       }, 15000);
 
+      const transportFailed = (err) => {
+        if (myGen !== this.connectGen) return;
+        if (!settled) {
+          if (this.state !== "closed") this.state = "error";
+          failConnect(err);
+        } else if (this.state !== "closed" && this.client === conn) {
+          this.failTransport(err);
+        }
+      };
+
       conn.on("ready", () => {
-        connected = true;
+        if (settled) return;
         if (this.state === "closed" || myGen !== this.connectGen) {
           return failConnect(new Error("会话已关闭"));
         }
         this.client = conn;
 
         // 打开非 PTY 交互式 Shell 流（纯净 stdout/stderr，免去终端 ANSI 控制码干扰）
-        conn.shell(false, (err, stream) => {
-          if (err) {
-            if (this.state !== "closed") this.state = "error";
-            return failConnect(err);
-          }
-          if (this.state === "closed" || myGen !== this.connectGen) {
-            try { stream.end(); } catch (_) {}
-            return failConnect(new Error("会话已关闭"));
-          }
-
-          // 直接通过底层 stream 进行一次性哨兵同步，绝不走 this.run() 队列，避免重连时与 processQueue 死锁
-          const stdoutDecoder = new StringDecoder("utf8");
-          const stderrDecoder = new StringDecoder("utf8");
-          const initSentinel = "__AGY_INIT_" + randomUUID().replace(/-/g, "").slice(0, 8) + "__";
-          let initBuf = "";
-          let initDone = false;
-          const finishInit = (cwdVal) => {
-            if (initDone) return;
-            initDone = true;
-            clearTimeout(initTimer);
-            stream.removeListener("data", onInitData);
-            if (this.state === "closed" || myGen !== this.connectGen) {
-              try { stream.end(); } catch (_) {}
-              return failConnect(new Error("会话已关闭"));
+        try {
+          conn.shell(false, (err, stream) => {
+            // Error/close handlers cover initialization too, and remain attached
+            // after disposal so late errors cannot escape as EventEmitter errors.
+            if (stream) {
+              stream.on("error", transportFailed);
+              stream.stderr.on("error", transportFailed);
+              stream.on("close", () => transportFailed(new Error("SSH Shell 通道已关闭")));
             }
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            this._cancelPendingInit = null;
-            this.stdoutBuf = "";
-            this.stderrBuf = "";
-            if (cwdVal) this.cwd = cwdVal;
-            this.stream = stream;
-            this.state = "connected";
-            this.lastActiveAt = Date.now();
-            stream.on("data", (d) => {
-              if (myGen !== this.connectGen || this.stream !== stream) return;
-              this.stdoutBuf = appendBounded(this.stdoutBuf, stdoutDecoder.write(d));
-              this.checkCompletion();
-            });
-            stream.stderr.on("data", (d) => {
-              if (myGen !== this.connectGen || this.stream !== stream) return;
-              this.stderrBuf = appendBounded(this.stderrBuf, stderrDecoder.write(d));
-              this.checkCompletion();
-            });
-            stream.on("close", () => {
-              if (myGen !== this.connectGen || this.stream !== stream) return;
-              this.stream = null;
-              if (this.state !== "closed") this.state = "disconnected";
-            });
-            resolve(this);
-          };
-          const initTimer = setTimeout(() => finishInit(null), 5000);
-          this._cancelPendingInit = () => {
-            clearTimeout(initTimer);
-            stream.removeListener("data", onInitData);
-            try { stream.end(); } catch (_) {}
-            failConnect(new Error("会话已关闭"));
-          };
-          const onInitData = (d) => {
-            initBuf = appendBounded(initBuf, stdoutDecoder.write(d));
-            const marker = initSentinel + ":";
-            const idx = initBuf.indexOf(marker);
-            if (idx !== -1) {
-              const rest = initBuf.slice(idx + marker.length);
-              const nl = rest.indexOf("\n");
-              if (nl !== -1) finishInit(rest.slice(0, nl).trim());
+            if (settled || this.state === "closed" || myGen !== this.connectGen) {
+              try { stream?.end(); } catch (_) {}
+              return;
             }
-          };
-          stream.on("data", onInitData);
-          try {
-            stream.write(`exec 8>&1 9>&2; printf "\\n${initSentinel}:%s\\n" "$PWD"\n`);
-          } catch (_) {
-            finishInit(null);
-          }
-        });
-      });
+            openingStream = stream;
+            if (err) {
+              if (this.state !== "closed") this.state = "error";
+              return failConnect(err);
+            }
 
-      conn.on("error", (err) => {
-        if (myGen !== this.connectGen || (this.client && this.client !== conn)) return;
-        if (!settled) {
-          if (this.state !== "closed") this.state = "error";
-          failConnect(err);
-        } else if (this.state !== "closed") {
-          this.state = "disconnected";
+            // 直接通过底层 stream 进行一次性哨兵同步，绝不走 this.run() 队列，避免重连时与 processQueue 死锁
+            const stdoutDecoder = new StringDecoder("utf8");
+            const stderrDecoder = new StringDecoder("utf8");
+            const initSentinel = "__AGY_INIT_" + randomUUID().replace(/-/g, "").slice(0, 8) + "__";
+            let initBuf = "";
+            let initDone = false;
+            const finishInit = (cwdVal) => {
+              if (initDone) return;
+              initDone = true;
+              cleanupInit();
+              if (this.state === "closed" || myGen !== this.connectGen) {
+                try { stream.end(); } catch (_) {}
+                return failConnect(new Error("会话已关闭"));
+              }
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              this._cancelPendingInit = null;
+              this.stdoutBuf = "";
+              this.stderrBuf = "";
+              if (cwdVal) this.cwd = cwdVal;
+              this.stream = stream;
+              this.state = "connected";
+              this.lastActiveAt = Date.now();
+              stream.on("data", (d) => {
+                if (myGen !== this.connectGen || this.stream !== stream) return;
+                this.stdoutBuf = appendBounded(this.stdoutBuf, stdoutDecoder.write(d));
+                this.checkCompletion();
+              });
+              stream.stderr.on("data", (d) => {
+                if (myGen !== this.connectGen || this.stream !== stream) return;
+                this.stderrBuf = appendBounded(this.stderrBuf, stderrDecoder.write(d));
+                this.checkCompletion();
+              });
+              resolve(this);
+            };
+            const initTimer = setTimeout(() => finishInit(null), 5000);
+            const onInitData = (d) => {
+              initBuf = appendBounded(initBuf, stdoutDecoder.write(d));
+              const marker = initSentinel + ":";
+              const idx = initBuf.indexOf(marker);
+              if (idx !== -1) {
+                const rest = initBuf.slice(idx + marker.length);
+                const nl = rest.indexOf("\n");
+                if (nl !== -1) finishInit(rest.slice(0, nl).trim());
+              }
+            };
+            cleanupInit = () => {
+              clearTimeout(initTimer);
+              stream.removeListener("data", onInitData);
+            };
+            stream.on("data", onInitData);
+            try {
+              stream.write(`exec 8>&1 9>&2; printf "\\n${initSentinel}:%s\\n" "$PWD"\n`);
+            } catch (err) {
+              transportFailed(err);
+            }
+          });
+        } catch (err) {
+          transportFailed(err);
         }
       });
 
-      conn.on("close", () => {
-        if (myGen !== this.connectGen || (this.client && this.client !== conn)) return;
-        this.client = null;
-        this.stream = null;
-        if (!settled) {
-          if (this.state !== "closed") this.state = "disconnected";
-          failConnect(new Error(`SSH 连接在就绪前关闭 (${this.server})`));
-        } else if (this.state !== "closed") {
-          this.state = "disconnected";
-        }
-      });
+      conn.on("error", transportFailed);
+      conn.on("close", () => transportFailed(new Error(`SSH 连接已关闭 (${this.server})`)));
 
       const host = this.serverConfig.hostname || this.serverConfig.name;
       const port = this.serverConfig.port || 22;
@@ -827,6 +830,7 @@ class PersistentSession {
     try {
       await this.ensureReady();
     } catch (err) {
+      if (this.currentTask !== task) return;
       this.currentTask = null;
       this.running = false;
       this.queue.shift();
@@ -842,6 +846,7 @@ class PersistentSession {
       return;
     }
 
+    if (this.currentTask !== task || this.state === "closed") return;
     this.stdoutBuf = "";
     this.stderrBuf = "";
     this.lastActiveAt = Date.now();
@@ -852,29 +857,7 @@ class PersistentSession {
 
     task.timer = setTimeout(() => {
       if (this.currentTask === task) {
-        const ms = Date.now() - task.startAt;
-        const timedOutStdout = this.stdoutBuf;
-        const timedOutStderr = this.stderrBuf;
-        this.currentTask = null;
-        this.running = false;
-        this.queue.shift();
-        // 超时后远端进程可能仍在运行并继续吐出数据，必须重置连接与缓冲区以防污染后续命令
-        this.stdoutBuf = "";
-        this.stderrBuf = "";
-        try { if (this.stream) this.stream.close(); } catch (_) {}
-        try { if (this.client) this.client.end(); } catch (_) {}
-        this.stream = null;
-        this.client = null;
-        if (this.state !== "closed") this.state = "disconnected";
-        task.resolve({
-          ok: false,
-          code: -1,
-          stdout: timedOutStdout,
-          stderr: (timedOutStderr ? timedOutStderr + "\n" : "") + `[命令执行超时 (${task.timeout}ms)，已重置会话流]`,
-          cwd: this.cwd,
-          ms,
-        });
-        this.processQueue();
+        this.failTransport(new Error(`[命令执行超时 (${task.timeout}ms)，已重置会话流]`));
       }
     }, task.timeout);
 
@@ -883,19 +866,37 @@ class PersistentSession {
     const wrapped = `${task.cmd}\n__agy_rc=$?; printf "\\n${sentinel}:%d:%s\\n" "$__agy_rc" "$PWD" >&8; printf "\\n${sentinel}_ERR\\n" >&9\n`;
     try {
       this.stream.write(wrapped);
-    } catch (e) {
+    } catch (err) {
+      if (this.currentTask === task) this.failTransport(err);
+    }
+  }
+
+  failTransport(err) {
+    // Detach before closing: close/error callbacks may run synchronously. A
+    // queued successor must never receive events from this failed transport.
+    const stream = this.stream, client = this.client, task = this.currentTask;
+    const stdout = this.stdoutBuf, stderr = this.stderrBuf;
+    this.connectGen++;
+    this.stream = null;
+    this.client = null;
+    this.stdoutBuf = "";
+    this.stderrBuf = "";
+    if (this.state !== "closed") this.state = "disconnected";
+    if (task) {
       clearTimeout(task.timer);
       this.currentTask = null;
       this.running = false;
       this.queue.shift();
+    }
+    try { stream?.close(); } catch (_) {}
+    try { client?.end(); } catch (_) {}
+    if (task) {
       task.resolve({
-        ok: false,
-        code: -1,
-        stdout: "",
-        stderr: e.message,
-        cwd: this.cwd,
-        ms: Date.now() - task.startAt,
+        ok: false, code: -1, stdout,
+        stderr: stderr + (stderr ? "\n" : "") + err.message,
+        cwd: this.cwd, ms: Date.now() - task.startAt,
       });
+      // Fail the dispatched task once; reconnect only for not-yet-run tasks.
       this.processQueue();
     }
   }
