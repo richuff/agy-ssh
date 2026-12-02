@@ -452,7 +452,7 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
     if (!ssh2) return resolve({ ok: false, code: -1, err: "ssh2 库未加载" });
     const { Client } = ssh2;
     const conn = new Client();
-    let done = false;
+    let done = false, out = "", stderr = "";
     const finish = (r) => {
       if (done) return;
       done = true;
@@ -460,24 +460,44 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
       try { conn.end(); } catch (e) {}
       resolve(r);
     };
-    const timer = setTimeout(() => finish({ ok: false, code: -1, err: "连接/执行超时" }), timeoutMs);
+    const fail = (err) => finish({
+      ok: false, code: -1, out,
+      err: stderr + (stderr ? "\n" : "") + err.message,
+    });
+    const timer = setTimeout(() => fail(new Error("连接/执行超时")), timeoutMs);
 
     conn.on("ready", () => {
-      conn.exec(command, (err, stream) => {
-        if (err) return finish({ ok: false, code: -1, err: err.message });
-        let out = "", stderr = "";
-        const stdoutDecoder = new StringDecoder("utf8");
-        const stderrDecoder = new StringDecoder("utf8");
-        stream.on("data", (d) => { out = appendBounded(out, stdoutDecoder.write(d)); });
-        stream.stderr.on("data", (d) => { stderr = appendBounded(stderr, stderrDecoder.write(d)); });
-        stream.on("close", (code) => {
-          out = appendBounded(out, stdoutDecoder.end());
-          stderr = appendBounded(stderr, stderrDecoder.end());
-          finish({ ok: code === 0, code: code ?? -1, out, err: stderr });
+      // Ending a timed-out transport does not guarantee that an already queued
+      // ready/exec callback cannot arrive. Never dispatch a command after expiry.
+      if (done) return;
+      try {
+        conn.exec(command, (err, stream) => {
+          if (err) return fail(err);
+          // Keep error listeners even after settlement to absorb late channel
+          // failures rather than raising an unhandled EventEmitter error.
+          stream.on("error", fail);
+          stream.stderr.on("error", fail);
+          if (done) {
+            try { stream.close(); } catch (_) {}
+            return;
+          }
+          const stdoutDecoder = new StringDecoder("utf8");
+          const stderrDecoder = new StringDecoder("utf8");
+          stream.on("data", (d) => { if (!done) out = appendBounded(out, stdoutDecoder.write(d)); });
+          stream.stderr.on("data", (d) => { if (!done) stderr = appendBounded(stderr, stderrDecoder.write(d)); });
+          stream.on("close", (code) => {
+            if (done) return;
+            out = appendBounded(out, stdoutDecoder.end());
+            stderr = appendBounded(stderr, stderrDecoder.end());
+            finish({ ok: code === 0, code: code ?? -1, out, err: stderr });
+          });
         });
-      });
+      } catch (err) {
+        fail(err);
+      }
     });
-    conn.on("error", (e) => finish({ ok: false, code: -1, err: e.message }));
+    conn.on("error", fail);
+    conn.on("close", () => fail(new Error("SSH 连接在命令完成前关闭")));
 
     try {
       conn.connect({
@@ -485,8 +505,8 @@ function execSSHWithSsh2(connectOpts, command, timeoutMs) {
         hostVerifier: createHostVerifier(connectOpts.host, connectOpts.port),
         readyTimeout: Math.min(timeoutMs, 15000),
       });
-    } catch (e) {
-      finish({ ok: false, code: -1, err: e.message });
+    } catch (err) {
+      fail(err);
     }
   });
 }
