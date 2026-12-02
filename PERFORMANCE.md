@@ -4,6 +4,10 @@ Reviewed on 2026-12-01. This closes the current source-level optimization round;
 
 **本轮性能优化在此收尾。** 已将剩余有明确验证依据的排序、控件刷新和搜索改动合并处理，不再为理论上还能修改的小点持续拆分 PR。下面的限制不是自动待办清单；只有出现可复现的真实卡顿或性能采样依据时，再决定是否值得改动架构。
 
+## Targeted bug follow-up after the closing review
+
+The closing measurements below are a historical PR29 snapshot (442 Node tests / 11 browser comparisons, panel v22). A subsequent user-requested bug hunt reproduced two delayed-response boundary defects: file mutation completions could refresh a newly selected server, and log responses arriving after the dialog closed still mutated rows/prompt/cursor. Panel v23 guards those completions without cancelling remote work. The follow-up adds 10 Node tests (six fail against PR29) and a full-panel delayed-transport comparison; current validation is **452/452 Node tests and 12 browser comparisons passing**. See `tests/browser/panel-async-boundaries.mjs` and the browser README for reproduction and limits. This targeted fix does not turn the prior architecture boundaries into an automatic backlog.
+
 ## Reviewed paths and decisions
 
 | Area | Result / decision |

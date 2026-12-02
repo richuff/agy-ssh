@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v22";
+  const PANEL_VERSION = "20261201-v23";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1553,7 +1553,8 @@
 
     if (successCount > 0) {
       showToast(`已成功上传 ${successCount} 个文件至 ${remoteDir}`, "ok", 3500);
-      await loadRemoteFiles(remoteDir);
+      // The transfer remains bound to srvName even if selection changes.
+      if (current?.name === srvName) await loadRemoteFiles(remoteDir);
     }
   }
 
@@ -1642,7 +1643,7 @@
         body: { ...fileCredentialPayload(srvName), path: baseDir, name },
       });
       showToast(`已创建文件夹 ${name}`, "ok", 2600);
-      await loadRemoteFiles(baseDir);
+      if (current?.name === srvName) await loadRemoteFiles(baseDir);
     }, { confirmLabel: "创建" });
   }
 
@@ -1655,7 +1656,7 @@
         body: { ...fileCredentialPayload(srvName), path: remotePath },
       });
       showToast(`已删除 ${itemName}`, "ok", 2600);
-      await loadRemoteFiles(currentFileDir);
+      if (current?.name === srvName) await loadRemoteFiles(currentFileDir);
     });
   }
 
@@ -1907,7 +1908,7 @@
         ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}`;
       const res = await api(url);
-      if (!res.ok || current?.name !== name || generation !== logRequestGeneration || document.hidden) return;
+      if (!res.ok || !panel.open || current?.name !== name || generation !== logRequestGeneration || document.hidden) return;
 
       if (res.reset) {
         renderedLogIds.clear();
