@@ -256,6 +256,7 @@ function audit(entry) {
 }
 let historyCache = null;
 let historyWriteTimer = null;
+let historyDirty = false;
 function readHistory() {
   if (!historyCache) historyCache = readJson(HISTORY_FILE, [], isRecordList);
   return historyCache;
@@ -283,11 +284,25 @@ function pushHistory(entry) {
   }
   h.unshift({ at: Date.now(), ...entry });
   if (h.length > 100) h.length = 100;
-  if (!historyWriteTimer) {
+  historyDirty = true;
+  if (historyWriteTimer === null) {
     historyWriteTimer = setTimeout(() => {
       historyWriteTimer = null;
-      writeJson(HISTORY_FILE, historyCache || []);
+      flushHistory();
     }, 500);
+  }
+}
+
+function flushHistory() {
+  if (!historyDirty) return;
+  try {
+    writeJson(HISTORY_FILE, historyCache);
+    historyDirty = false;
+  } catch (err) {
+    // Ancillary logging must not kill the daemon from a timer or interrupt SSH
+    // cleanup. Keep the bounded snapshot dirty for the next command/shutdown;
+    // do not spin or accumulate background retries while storage is unavailable.
+    console.error("[agy-ssh] 历史记录写入失败，保留内存记录待重试:", err.message);
   }
 }
 
@@ -2602,11 +2617,11 @@ function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log("[agy-ssh] 正在退出，释放所有会话资源...");
-  if (historyWriteTimer) {
+  if (historyWriteTimer !== null) {
     clearTimeout(historyWriteTimer);
     historyWriteTimer = null;
-    if (historyCache) writeJson(HISTORY_FILE, historyCache);
   }
+  flushHistory();
   try { sessionManager.close("all"); } catch (e) {}
   try { server.close(); } catch (e) {}
   process.exit(0);
