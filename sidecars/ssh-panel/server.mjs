@@ -1292,6 +1292,8 @@ function pushTerminalLog(serverName, entry) {
     timestamp: entry.timestamp || Date.now(),
     sequence: ++terminalLogSequence,
     server: serverName,
+    session: entry.session || "",
+    alias: entry.alias || "",
     user: entry.user || "",
     host: entry.host || serverName,
     cwd: entry.cwd || "~",
@@ -1979,6 +1981,8 @@ async function handleHttpRequest(req, res) {
         audit({ session: sid, command, denied, ok: false });
         if (s) {
           pushTerminalLog(s.server, {
+            session: s.id,
+            alias: s.alias,
             user: (s.cred && s.cred.username) || s.serverConfig.user || "user",
             host: s.serverConfig.hostname || s.serverConfig.name,
             cwd: s.cwd,
@@ -2006,6 +2010,8 @@ async function handleHttpRequest(req, res) {
       const user = (s.cred && s.cred.username) || s.serverConfig.user || "user";
       const host = s.serverConfig.hostname || s.serverConfig.name;
       pushTerminalLog(s.server, {
+        session: s.id,
+        alias: s.alias,
         user,
         host,
         cwd: r.cwd || s.cwd,
@@ -2254,12 +2260,17 @@ async function handleHttpRequest(req, res) {
     /* ---- 终端日志查询与管理 (内存级，长期保留至 Antigravity 退出) ---- */
     if (p === "/api/terminal/logs" && method === "GET") {
       const serverName = u.searchParams.get("server");
+      const sessionParam = u.searchParams.get("session") || "";
       const since = Number(u.searchParams.get("since") || 0);
       if (!serverName) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
 
       const srv = ensureServers().find((s) => s.name === serverName);
-      const activeSessionId = sessionManager.serverDefaults.get(serverName);
-      const activeSession = activeSessionId ? sessionManager.sessions.get(activeSessionId) : null;
+      const activeSession = sessionParam
+        ? sessionManager.get(sessionParam)
+        : (() => {
+            const activeSessionId = sessionManager.serverDefaults.get(serverName);
+            return activeSessionId ? sessionManager.sessions.get(activeSessionId) : null;
+          })();
       const cred = srv ? connectionCredential(srv).credential : null;
       const user = (activeSession?.cred && activeSession.cred.username) ||
                    (cred && cred.username) || srv?.user || "user";
@@ -2267,9 +2278,14 @@ async function handleHttpRequest(req, res) {
       const cwd = activeSession?.cwd || "~";
 
       const page = getTerminalLogPage(serverName, u.searchParams.get("cursor"), since);
+      if (sessionParam) {
+        const targetSid = activeSession ? activeSession.id : sessionParam;
+        page.logs = page.logs.filter((item) => item.session === targetSid);
+      }
       return json(res, {
         ok: true,
         server: serverName,
+        session: activeSession?.id || sessionParam || "",
         user,
         host,
         cwd,
@@ -2280,7 +2296,14 @@ async function handleHttpRequest(req, res) {
 
     if (p === "/api/terminal/logs" && method === "DELETE") {
       const serverName = u.searchParams.get("server");
-      if (serverName) {
+      const sessionParam = u.searchParams.get("session") || "";
+      if (serverName && sessionParam) {
+        const target = sessionManager.get(sessionParam);
+        const targetSid = target ? target.id : sessionParam;
+        const list = serverTerminalLogs.get(serverName) || [];
+        serverTerminalLogs.set(serverName, list.filter((item) => item.session !== targetSid));
+        terminalLogEpochs.delete(serverName);
+      } else if (serverName) {
         serverTerminalLogs.delete(serverName);
         terminalLogEpochs.delete(serverName);
       } else {

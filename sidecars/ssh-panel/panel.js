@@ -444,6 +444,85 @@
   #${ROOT_ID} .as-log-stderr{
     color:var(--term-red);line-height:1.45;white-space:pre-wrap;word-break:break-all;margin:0;
   }
+  /* ---- Syntax & CLI Highlighting ---- */
+  #${ROOT_ID} .as-hl-kw{color:#c084fc;font-weight:600}
+  #${ROOT_ID} .as-hl-str{color:#6ee7b7}
+  #${ROOT_ID} .as-hl-cmt{color:#64748b;font-style:italic}
+  #${ROOT_ID} .as-hl-num{color:#fbbf24}
+  #${ROOT_ID} .as-hl-key{color:#7dd3fc}
+  #${ROOT_ID} .as-hl-flag{color:#93c5fd}
+  #${ROOT_ID} .as-hl-op{color:#f472b6}
+  #${ROOT_ID} .as-hl-path{color:#38bdf8;text-decoration:underline;text-decoration-color:rgba(56,189,248,.35)}
+  #${ROOT_ID} .as-hl-ok{color:#34d399;font-weight:600}
+  #${ROOT_ID} .as-hl-warn{color:#fbbf24;font-weight:600}
+  #${ROOT_ID} .as-hl-err{color:#f87171;font-weight:600}
+  #${ROOT_ID} .as-dialog.as-dialog-wide{width:min(1240px,calc(100vw - 24px));max-height:calc(100vh - 24px)}
+  #${ROOT_ID} .as-preview-meta{
+    display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;
+    font:11.5px var(--mono);color:var(--muted);
+  }
+  #${ROOT_ID} .as-preview-actions{margin-left:auto;display:inline-flex;gap:6px}
+  #${ROOT_ID} .as-code-view{
+    border:1px solid var(--term-border);border-radius:8px;background:var(--term-bg);color:var(--term-text);
+    font:12px/1.55 var(--mono);max-height:74vh;overflow:auto;padding:6px 0;margin-bottom:14px;tab-size:2;
+  }
+  #${ROOT_ID} .as-session-bar{
+    display:flex;align-items:center;gap:4px;padding:4px 8px 0;min-height:32px;
+    background:var(--term-bar);border-bottom:1px solid var(--term-border);
+  }
+  #${ROOT_ID} .as-session-tabs{
+    display:flex;align-items:flex-end;gap:3px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;
+  }
+  #${ROOT_ID} .as-session-tabs::-webkit-scrollbar{display:none}
+  #${ROOT_ID} .as-session-tab{
+    display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 8px 0 10px;max-width:210px;
+    border:1px solid transparent;border-bottom:none;border-radius:7px 7px 0 0;
+    background:transparent;color:var(--term-muted);font:11.5px var(--sans);white-space:nowrap;cursor:pointer;flex:0 0 auto;
+    outline:none!important;box-shadow:none!important;
+  }
+  #${ROOT_ID} .as-session-tab:focus,
+  #${ROOT_ID} .as-session-tab:focus-visible{
+    outline:none!important;box-shadow:none!important;
+  }
+  #${ROOT_ID} .as-session-tab:hover{color:var(--term-text);background:rgba(255,255,255,.05)}
+  #${ROOT_ID} .as-session-tab[data-active="true"]{
+    color:var(--term-white);background:var(--term-bg);border-color:var(--term-border);
+    box-shadow:inset 0 2px 0 var(--accent)!important;font-weight:600;
+  }
+  #${ROOT_ID} .as-session-tab[data-active="true"]:focus,
+  #${ROOT_ID} .as-session-tab[data-active="true"]:focus-visible{
+    outline:none!important;box-shadow:inset 0 2px 0 var(--accent)!important;
+  }
+  #${ROOT_ID} .as-session-dot{width:6px;height:6px;border-radius:50%;background:#34d399;flex:none}
+  #${ROOT_ID} .as-session-dot[data-state="error"],
+  #${ROOT_ID} .as-session-dot[data-state="disconnected"]{background:#f59e0b}
+  #${ROOT_ID} .as-session-label{overflow:hidden;text-overflow:ellipsis}
+  #${ROOT_ID} .as-session-close{
+    width:15px;height:15px;border-radius:4px;display:grid;place-items:center;font-size:11px;opacity:.65;
+  }
+  #${ROOT_ID} .as-session-close:hover{opacity:1;background:rgba(248,113,113,.2);color:#f87171}
+  #${ROOT_ID} .as-session-add{
+    height:23px;padding:0 8px;border:1px solid var(--term-border);border-radius:5px;
+    background:transparent;color:var(--term-muted);font:11px var(--sans);cursor:pointer;flex:none;margin-bottom:3px;
+  }
+  #${ROOT_ID} .as-session-add:hover{color:var(--term-white);border-color:var(--accent)}
+  #${ROOT_ID} .as-code-line{
+    display:grid;grid-template-columns:46px minmax(0,1fr);padding:0 12px 0 0;
+  }
+  #${ROOT_ID} .as-code-line:hover{background:rgba(110,123,242,.08)}
+  #${ROOT_ID} .as-code-ln{
+    user-select:none;text-align:right;padding-right:12px;color:var(--term-muted);opacity:.65;
+  }
+  #${ROOT_ID} .as-code-src{white-space:pre;overflow-wrap:normal}
+  #${ROOT_ID} .as-preview-img-wrap{
+    display:grid;place-items:center;padding:12px;border-radius:8px;border:1px solid var(--border);
+    background:var(--panel-alt);max-height:58vh;overflow:auto;margin-bottom:14px;
+  }
+  #${ROOT_ID} .as-preview-img-wrap img{max-width:100%;max-height:52vh;object-fit:contain;border-radius:4px}
+  #${ROOT_ID} .as-preview-notice{
+    padding:18px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel-alt);
+    color:var(--muted);font-size:12.5px;text-align:center;line-height:1.6;margin-bottom:14px;
+  }
   #${ROOT_ID} .as-command{
     display:flex;align-items:center;gap:0;padding:5px 8px 5px 12px;
     background:var(--term-bar);border-top:1px solid var(--term-border);
@@ -845,6 +924,10 @@
                   <button class="as-term-tool-btn" type="button" data-clear-term title="清空终端屏幕">清屏</button>
                 </div>
               </header>
+              <div class="as-session-bar" data-session-bar>
+                <div class="as-session-tabs" data-session-tabs></div>
+                <button class="as-session-add" type="button" data-session-add title="在当前服务器新建独立会话" hidden>＋ 新会话</button>
+              </div>
               <div class="as-output" data-out role="log" aria-label="终端输出" tabindex="0"></div>
               <form class="as-command" data-command>
                 <div class="as-prompt" data-prompt aria-hidden="true"><span class="as-p-user">user@host</span><span class="as-p-sep">:</span><span class="as-p-path">~</span><span class="as-p-char">$</span></div>
@@ -958,6 +1041,7 @@
   const workspaceEl = $("[data-workspace]");
 
   let servers = [], credentials = [], current = null;
+  let activeSessions = [], activeSessionId = "", lastSyncSession = "";
   let serviceAvailable = false, activity = "", saveDialog = null;
   let logPollTimer = null, lastSyncServer = null, lastSyncCursor = null;
   let panelDisposed = false;
@@ -1625,6 +1709,136 @@
     return bytes;
   }
 
+  function detectPreviewImageMime(filename) {
+    const ext = String(filename || "").split(".").pop().toLowerCase();
+    const map = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", ico: "image/x-icon" };
+    return map[ext] || "";
+  }
+
+  function isLikelyBinaryBytes(bytes) {
+    const checkLen = Math.min(bytes.length, 4096);
+    let nonPrint = 0;
+    for (let i = 0; i < checkLen; i++) {
+      const b = bytes[i];
+      if (b === 0) return true;
+      if (b < 7 || (b > 14 && b < 32)) nonPrint++;
+    }
+    return checkLen > 0 && (nonPrint / checkLen) > 0.15;
+  }
+
+  const CODE_KEYWORDS = new Set([
+    "import", "from", "export", "default", "const", "let", "var", "function", "async", "await",
+    "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue",
+    "try", "catch", "finally", "throw", "new", "class", "extends", "true", "false", "null", "undefined",
+    "def", "elif", "except", "raise", "with", "as", "pass", "yield", "lambda", "None", "True", "False",
+    "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "JOIN", "GROUP", "ORDER", "BY", "LIMIT",
+    "fn", "pub", "struct", "enum", "impl", "match", "use", "mod", "crate", "type", "interface", "package", "func",
+  ]);
+
+  function highlightCodeLineHtml(line) {
+    if (!line) return "";
+    const tokenRe = /(\/\/.*$|#.*$|--\s.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*:)|\b[A-Za-z_][A-Za-z0-9_]*\b|[{}()[\].,:;+-/*=<>!&|?]+)/g;
+    let out = "", last = 0, m;
+    while ((m = tokenRe.exec(line)) !== null) {
+      if (m.index > last) out += esc(line.slice(last, m.index));
+      const tok = m[0];
+      let cls = "";
+      if (tok.startsWith("//") || tok.startsWith("#") || tok.startsWith("-- ")) cls = "as-hl-cmt";
+      else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) cls = "as-hl-str";
+      else if (/^(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)$/.test(tok)) cls = "as-hl-num";
+      else if (line.slice(m.index + tok.length).match(/^\s*:/)) cls = "as-hl-key";
+      else if (CODE_KEYWORDS.has(tok)) cls = "as-hl-kw";
+      else if (/^[{}()[\].,:;+-/*=<>!&|?]+$/.test(tok)) cls = "as-hl-op";
+      out += cls ? `<span class="${cls}">${esc(tok)}</span>` : esc(tok);
+      last = m.index + tok.length;
+    }
+    if (last < line.length) out += esc(line.slice(last));
+    return out;
+  }
+
+  function renderCodeViewerHtml(text) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const highlight = lines.length <= 3000 && text.length <= 200 * 1024;
+    return `<div class="as-code-view">${lines.map((line, idx) =>
+      `<div class="as-code-line"><span class="as-code-ln">${idx + 1}</span><span class="as-code-src">${highlight ? (highlightCodeLineHtml(line) || " ") : (esc(line) || " ")}</span></div>`
+    ).join("")}</div>`;
+  }
+
+  async function previewRemoteFile(remotePath, itemName) {
+    if (!current || !serviceAvailable) return;
+    const srvName = current.name;
+    const filename = itemName || remotePath.split("/").pop() || "file";
+    const item = fileItems.find((x) => x && x.name === filename) || null;
+    const PREVIEW_MAX_BYTES = 512 * 1024;
+
+    if (item && Number(item.size) > PREVIEW_MAX_BYTES) {
+      openDialog(filename, `
+        <div class="as-preview-meta">
+          <span>路径: ${esc(remotePath)}</span>
+          <span>大小: ${esc(formatBytes(item.size))}</span>
+        </div>
+        <div class="as-preview-notice">文件超过在线预览上限（${esc(formatBytes(PREVIEW_MAX_BYTES))}），请直接下载查看。</div>
+      `, null, { wide: true });
+      return;
+    }
+
+    showToast(`正在加载预览 ${filename}…`, "info", 0);
+    try {
+      let res = await api("/api/files/read", {
+        method: "POST",
+        body: { ...fileCredentialPayload(srvName), path: remotePath },
+      }).catch(() => null);
+      if (!res || res.error === "Not found" || res.error === "not found") {
+        res = await api("/api/files/download", {
+          method: "POST",
+          body: { ...fileCredentialPayload(srvName), path: remotePath },
+        }).catch(() => null);
+      }
+      if (!res || !res.ok || typeof res.contentBase64 !== "string") {
+        throw new Error(res?.error || "读取文件失败");
+      }
+      const bytes = await decodeDownloadBase64(res.contentBase64);
+      const mime = detectPreviewImageMime(filename);
+      const isBinary = !mime && isLikelyBinaryBytes(bytes);
+      const textContent = (!mime && !isBinary) ? new TextDecoder("utf-8", { fatal: false }).decode(bytes) : "";
+
+      let bodyHtml = `
+        <div class="as-preview-meta">
+          <span>路径: ${esc(res.path || remotePath)}</span>
+          <span>大小: ${esc(formatBytes(bytes.length))}</span>
+          ${item?.permissions ? `<span>权限: ${esc(item.permissions)}</span>` : ""}
+          <span class="as-preview-actions">
+            ${!mime && !isBinary ? `<button type="button" class="as-btn as-xs" data-pv-copy>复制内容</button>` : ""}
+            <button type="button" class="as-btn as-xs as-primary" data-pv-dl>下载</button>
+          </span>
+        </div>`;
+      if (mime) {
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        bodyHtml += `<div class="as-preview-img-wrap"><img src="${esc(blobUrl)}" alt="${esc(filename)}"></div>`;
+      } else if (isBinary) {
+        bodyHtml += `<div class="as-preview-notice">检测到二进制文件，暂不支持文本预览，请点击右上角「下载」。</div>`;
+      } else {
+        bodyHtml += renderCodeViewerHtml(textContent);
+      }
+
+      showToast(`已加载 ${filename}`, "ok", 1800);
+      openDialog(filename, bodyHtml, null, { wide: true });
+      dlgBody.querySelector("[data-pv-dl]")?.addEventListener("click", () => {
+        void downloadRemoteFile(remotePath, filename);
+      });
+      dlgBody.querySelector("[data-pv-copy]")?.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(textContent);
+          showToast("已复制文件内容", "ok", 1800);
+        } catch {
+          showToast("复制失败", "error", 2200);
+        }
+      });
+    } catch (err) {
+      showToast(`预览失败: ${err.message}`, "error", 3800);
+    }
+  }
+
   function promptNewFolder() {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
@@ -1715,6 +1929,10 @@
     }
     if (row.dataset.type === "dir" && row.dataset.itemPath) {
       void loadRemoteFiles(row.dataset.itemPath);
+      return;
+    }
+    if (row.dataset.type === "file" && row.dataset.itemPath) {
+      void previewRemoteFile(row.dataset.itemPath, row.dataset.itemName);
     }
   });
 
@@ -1770,6 +1988,7 @@
 
   function ansiToHtml(text) {
     if (!text) return "";
+    if (!/\x1b/.test(text)) return highlightCliOutputHtml(text);
     let s = esc(text);
     const colorMap = {
       "30": "#484f58", "31": "#f87171", "32": "#34d399", "33": "#f59e0B",
@@ -1788,6 +2007,48 @@
       return styles.length ? '<span style="' + styles.join(";") + '">' : "</span>";
     });
     return s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
+  }
+
+  function highlightCliOutputHtml(text) {
+    if (!text) return "";
+    const tokenRe = /(^#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:ERROR|FATAL|FAIL|FAILED|Exception|Traceback|ENOENT|EACCES|ECONNREFUSED)\b|\b(?:WARN|WARNING|DEPRECATED)\b|\b(?:OK|PASS|PASSED|SUCCESS|READY|online)\b|(?:^|[\s(])(?:\/[A-Za-z0-9._-]+){2,}(?::\d+(?::\d+)?)?|\b\d+(?:\.\d+)?(?:ms|s|m|h|KB|MB|GB|B|%)\b|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b)/gm;
+    let out = "", last = 0, m;
+    while ((m = tokenRe.exec(text)) !== null) {
+      if (m.index > last) out += esc(text.slice(last, m.index));
+      const tok = m[0];
+      let cls = "";
+      if (tok.startsWith("#")) cls = "as-hl-cmt";
+      else if (tok.startsWith('"') || tok.startsWith("'")) cls = "as-hl-str";
+      else if (/^(?:ERROR|FATAL|FAIL|FAILED|Exception|Traceback|ENOENT|EACCES|ECONNREFUSED)$/.test(tok)) cls = "as-hl-err";
+      else if (/^(?:WARN|WARNING|DEPRECATED)$/.test(tok)) cls = "as-hl-warn";
+      else if (/^(?:OK|PASS|PASSED|SUCCESS|READY|online)$/.test(tok)) cls = "as-hl-ok";
+      else if (/^[\s(]*\//.test(tok)) cls = "as-hl-path";
+      else cls = "as-hl-num";
+      out += `<span class="${cls}">${esc(tok)}</span>`;
+      last = m.index + tok.length;
+    }
+    if (last < text.length) out += esc(text.slice(last));
+    return out;
+  }
+
+  function highlightShellCommandHtml(cmd) {
+    const text = String(cmd ?? "");
+    if (!text) return "";
+    const tokenRe = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\s--?[A-Za-z0-9_-]+(?:=[^\s]+)?|\s(?:&&|\|\||>>|[|;>])(?=\s|$))/g;
+    let out = "", last = 0, m;
+    while ((m = tokenRe.exec(text)) !== null) {
+      if (m.index > last) out += esc(text.slice(last, m.index));
+      const tok = m[0];
+      let cls = "";
+      if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) cls = "as-hl-str";
+      else if (tok.startsWith("$")) cls = "as-hl-key";
+      else if (/^\s--?/.test(tok)) cls = "as-hl-flag";
+      else cls = "as-hl-op";
+      out += `<span class="${cls}">${esc(tok)}</span>`;
+      last = m.index + tok.length;
+    }
+    if (last < text.length) out += esc(text.slice(last));
+    return out;
   }
 
   function renderLogEntry(entry) {
@@ -1816,7 +2077,7 @@
 
     const cleanStdout = (entry.stdout || "").replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
     const cleanStderr = (entry.stderr || "").replace(/^[\r\n]+/, "").replace(/[\r\n]+$/, "");
-    const headerHtml = `<div class="as-log-prompt-line"><span class="as-prompt"><span class="as-p-user">${user}@${host}</span><span class="as-p-sep">:</span><span class="as-p-path">${cwd}</span><span class="as-p-char">${char}</span></span><span class="as-log-cmd">${esc(entry.command)}</span><span class="as-log-meta">${metaHtml}</span></div>`;
+    const headerHtml = `<div class="as-log-prompt-line"><span class="as-prompt"><span class="as-p-user">${user}@${host}</span><span class="as-p-sep">:</span><span class="as-p-path">${cwd}</span><span class="as-p-char">${char}</span></span><span class="as-log-cmd">${highlightShellCommandHtml(entry.command)}</span><span class="as-log-meta">${metaHtml}</span></div>`;
     // Avoid escaping/parsing large plain output as HTML. Keep small messages and
     // ANSI/CR/NUL-containing entries on the original path, including HTML-parser
     // newline/control-character behavior. Never truncate the retained output.
@@ -1895,18 +2156,22 @@
     if (!forceFull && logRequestInFlight?.name === name) return;
     const generation = ++logRequestGeneration;
     logRequestInFlight = { name, generation };
-    const serverChanged = lastSyncServer !== name;
+    const sessId = typeof activeSessionId === "string" ? activeSessionId : "";
+    const sessChanged = typeof lastSyncSession === "string" && lastSyncSession !== sessId;
+    const serverChanged = lastSyncServer !== name || sessChanged;
     if (serverChanged || forceFull) {
       lastSyncServer = name;
+      if (typeof lastSyncSession === "string") lastSyncSession = sessId;
       lastSyncCursor = null;
       renderedLogIds.clear();
       out.replaceChildren();
     }
 
     try {
+      const sessQuery = sessId ? `&session=${encodeURIComponent(sessId)}` : "";
       const url = lastSyncCursor
-        ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}`
-        : `/api/terminal/logs?server=${encodeURIComponent(name)}`;
+        ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}${sessQuery}`
+        : `/api/terminal/logs?server=${encodeURIComponent(name)}${sessQuery}`;
       const res = await api(url);
       if (!res.ok || !panel.open || current?.name !== name || generation !== logRequestGeneration || document.hidden) return;
 
@@ -1963,7 +2228,10 @@
     out.replaceChildren();
     if (!name) return;
     try {
-      const res = await api(`/api/terminal/logs?server=${encodeURIComponent(name)}`, { method: "DELETE" });
+      const sessQuery = (typeof activeSessionId === "string" && activeSessionId)
+        ? `&session=${encodeURIComponent(activeSessionId)}`
+        : "";
+      const res = await api(`/api/terminal/logs?server=${encodeURIComponent(name)}${sessQuery}`, { method: "DELETE" });
       if (current?.name === name && generation === logRequestGeneration && res.ok) {
         lastSyncCursor = typeof res.cursor === "string" ? res.cursor : null;
       }
@@ -2045,8 +2313,9 @@
   }
 
   function openDialog(title, formContent, onSubmit, options = {}) {
-    const { confirmLabel = "保存", destructive = false, onRemove = null } = options;
+    const { confirmLabel = "保存", destructive = false, onRemove = null, wide = false } = options;
     saveDialog = onSubmit;
+    dlg.classList.toggle("as-dialog-wide", !!wide);
     $("[data-dlg-title]").textContent = title;
     dlgBody.innerHTML = formContent;
     dlgBody.querySelectorAll("input").forEach((i) => i.classList.add("no-focus-ring"));
@@ -2411,22 +2680,143 @@
     }
   }
 
+  const sessionTabsEl = $("[data-session-tabs]");
+  const sessionAddBtn = $("[data-session-add]");
+
+  let sessionsLoadGen = 0;
+
+  function renderSessionTabs() {
+    if (!sessionTabsEl || !sessionAddBtn) return;
+    sessionAddBtn.hidden = !current || !serviceAvailable;
+    sessionTabsEl.textContent = "";
+    if (!activeSessions.length) {
+      const emptyTab = document.createElement("div");
+      emptyTab.className = "as-session-tab";
+      emptyTab.dataset.active = "true";
+      emptyTab.innerHTML = `<span class="as-session-label">${esc(current ? current.name + " · 未建立会话" : "暂无会话")}</span>`;
+      sessionTabsEl.appendChild(emptyTab);
+      return;
+    }
+    const perServerCount = new Map();
+    for (const s of activeSessions) {
+      const idx = (perServerCount.get(s.server) || 0) + 1;
+      perServerCount.set(s.server, idx);
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "as-session-tab no-focus-ring";
+      tab.dataset.active = s.id === activeSessionId ? "true" : "false";
+      tab.title = `${s.server} · ${s.alias || s.id}\n目录: ${s.cwd || "~"}\n状态: ${s.state || "connected"}`;
+      const labelText = `${s.server} #${idx}${s.alias ? " (" + s.alias + ")" : ""}`;
+      tab.innerHTML = `<span class="as-session-dot" data-state="${esc(s.state || "connected")}"></span><span class="as-session-label">${esc(labelText)}</span><span class="as-session-close" title="关闭此会话">✕</span>`;
+      tab.querySelector(".as-session-close").addEventListener("click", (e) => {
+        e.stopPropagation();
+        void closeSessionById(s.id);
+      });
+      tab.addEventListener("click", () => {
+        activeSessionId = s.id;
+        const targetSrv = servers.find((srv) => srv.name === s.server);
+        if (targetSrv && current?.name !== targetSrv.name) {
+          current = targetSrv;
+          lastFileServer = null;
+          renderCurrent();
+        }
+        renderSessionTabs();
+        void syncTerminalLogs(true);
+        if (filesOpen && current) void loadRemoteFiles(s.cwd || currentFileDir || "~");
+      });
+      sessionTabsEl.appendChild(tab);
+    }
+    const activeTab = sessionTabsEl.querySelector('.as-session-tab[data-active="true"]');
+    activeTab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+
+  async function loadSessionsList() {
+    if (!serviceAvailable) return;
+    const gen = ++sessionsLoadGen;
+    try {
+      const r = await api("/api/sessions/list", { method: "POST", body: {} });
+      if (gen !== sessionsLoadGen || !r || !r.ok) return;
+      activeSessions = Array.isArray(r.sessions) ? r.sessions : [];
+      if (activeSessionId && !activeSessions.some((s) => s.id === activeSessionId)) {
+        activeSessionId = "";
+      }
+      if (!activeSessionId && current) {
+        const match = activeSessions.find((s) => s.server === current.name);
+        if (match) activeSessionId = match.id;
+      }
+      renderSessionTabs();
+    } catch {}
+  }
+
+  async function startNewSession(serverName) {
+    const target = serverName || current?.name;
+    if (!target || !serviceAvailable) return null;
+    try {
+      const r = await api("/api/sessions/start", {
+        method: "POST",
+        body: { ...connectionBody(target), server: target, source: "ui" },
+      });
+      if (!r || !r.ok || !r.session) throw new Error(r?.error || "创建会话失败");
+      activeSessionId = r.session.id;
+      await loadSessionsList();
+      await syncTerminalLogs(true);
+      showToast(`已新建会话 ${r.session.alias || ""} (${target})`, "ok", 2200);
+      return r.session;
+    } catch (err) {
+      showToast(`新建会话失败: ${err.message}`, "error", 3600);
+      return null;
+    }
+  }
+
+  async function closeSessionById(sid) {
+    if (!sid || !serviceAvailable) return;
+    try {
+      await api("/api/sessions/close", { method: "POST", body: { session: sid } });
+      if (activeSessionId === sid) activeSessionId = "";
+      await loadSessionsList();
+      await syncTerminalLogs(true);
+    } catch (err) {
+      showToast(`关闭会话失败: ${err.message}`, "error", 3000);
+    }
+  }
+
+  if (sessionAddBtn) {
+    sessionAddBtn.addEventListener("click", () => { void startNewSession(current?.name); });
+  }
+
   async function runCommand(command) {
     if (!current || input.disabled || !command.trim()) return;
     const cmd = command.trim();
     if (cmd.toLowerCase() === "clear" || cmd.toLowerCase() === "cls" || cmd.toLowerCase() === "reset") {
       input.value = "";
-      out.replaceChildren();
+      void clearTerminalLogs();
       return;
     }
     const { name } = current;
-    const body = { ...connectionBody(name), command: cmd, source: "ui" };
     const restoreFocus = [input, runBtn].includes(document.activeElement);
     input.value = "";
     activity = "执行中…";
     renderControls();
     try {
-      const result = await api("/api/exec", { method: "POST", body });
+      let sid = activeSessionId;
+      const owned = sid && activeSessions.find((s) => s.id === sid && s.server === name);
+      if (!owned) {
+        const created = await startNewSession(name);
+        sid = created ? created.id : "";
+      }
+      let result;
+      if (sid) {
+        result = await api("/api/sessions/send", {
+          method: "POST",
+          body: { session: sid, command: cmd, source: "ui" },
+        });
+      } else {
+        result = await api("/api/exec", {
+          method: "POST",
+          body: { ...connectionBody(name), command: cmd, source: "ui" },
+        });
+      }
+      await loadSessionsList();
       await syncTerminalLogs();
       if (result.error) log(name, "错误：" + result.error, "as-line-err");
       await loadHistory();
@@ -2493,7 +2883,7 @@
     renderControls();
     setService("正在刷新…");
     try {
-      await Promise.all([loadCredentials().then(() => loadServers()), loadHistory()]);
+      await Promise.all([loadCredentials().then(() => loadServers()), loadHistory(), loadSessionsList()]);
       if (filesOpen && current) {
         void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
       }
@@ -2514,10 +2904,14 @@
     const name = row.dataset.name;
     if (name !== current?.name) {
       current = servers.find((server) => server.name === name);
+      const existing = activeSessions.find((s) => s.server === name);
+      activeSessionId = existing ? existing.id : "";
       input.value = "";
       lastFileServer = null;
       renderCurrent();
-      syncTerminalLogs(true);
+      renderSessionTabs();
+      if (!existing) void startNewSession(name);
+      else void syncTerminalLogs(true);
     }
     testConnection(name);
   });
@@ -2596,7 +2990,11 @@
   });
   function startLogPolling() {
     if (panelDisposed || document.hidden || !panel.open || logPollTimer !== null) return;
-    logPollTimer = setInterval(() => syncTerminalLogs(), 1200);
+    let pollTick = 0;
+    logPollTimer = setInterval(() => {
+      syncTerminalLogs();
+      if (++pollTick % 3 === 0) void loadSessionsList();
+    }, 1200);
   }
   function stopLogPolling() {
     if (logPollTimer !== null) clearInterval(logPollTimer);
