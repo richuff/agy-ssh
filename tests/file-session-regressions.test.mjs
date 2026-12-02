@@ -1,3 +1,4 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -6,7 +7,7 @@ import os from "node:os";
 import * as fs from "node:fs";
 import { randomUUID, createHmac } from "node:crypto";
 
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 function section(from, to) {
   const start = source.indexOf(from), end = source.indexOf(to, start);
   assert.ok(start >= 0 && end > start, `Missing production section: ${from}`);

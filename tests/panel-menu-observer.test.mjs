@@ -1,8 +1,8 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 const start = source.indexOf("  function mountMenuItem()"), end = source.indexOf("  window.__agy_ssh_ver", start);
 assert.ok(start >= 0 && end > start);
 function harness(withNav = true) {

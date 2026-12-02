@@ -1,8 +1,8 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 function section(from, to) { const a = source.indexOf(from), b = source.indexOf(to, a); assert.ok(a >= 0 && b > a); return source.slice(a, b); }
 function harness({ hidden = false, mounted = true } = {}) {
   const intervals = new Map(), timeouts = new Map(), listeners = new Map(), panelListeners = new Map(), syncs = [];

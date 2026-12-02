@@ -194,6 +194,10 @@ agy-ssh/
 
 ---
 
+## 正式版验收
+
+发布冻结范围、Linux／Windows + Node 22／24 检查、明确的跳过覆盖边界、浏览器对照和真实 Antigravity／SSH 验收清单见 [RELEASE_GATE.md](RELEASE_GATE.md)。仅 Linux／模拟测试全绿不代表正式版验收通过；不会因测试数量增加而自动打标签或宣称稳定。
+
 ## 开源协议
 
 [MIT License](LICENSE) © [richuff](https://github.com/richuff)

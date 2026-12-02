@@ -1,11 +1,11 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
 import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
 import { spawnSync } from "node:child_process";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 function section(from, to) { const a = source.indexOf(from), b = source.indexOf(to, a); assert.ok(a >= 0 && b > a); return source.slice(a, b); }
 const helper = section("function execSSHWithSsh2(", "function execSSHSpawn(");
 function fixture() {

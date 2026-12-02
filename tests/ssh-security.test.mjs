@@ -1,27 +1,20 @@
+import { trustStore } from "./helpers/trust-store.mjs";
+import { readSource, sourceSection } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
-const source = readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
-const panel = readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
-function section(text, from, to) {
-  const start = text.indexOf(from);
-  const end = text.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `Missing source section: ${from}`);
-  return text.slice(start, end);
-}
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
+const panel = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
+const section = sourceSection;
 
 // Exercise production helpers/classes/routes without starting the sidecar,
 // touching the user's trust stores, or requiring a network SSH server.
-function harness({ onConnect = () => {}, systemKeys = "", pins = {} } = {}) {
-  const files = new Map([
-    ["/home/test/.ssh/known_hosts", systemKeys],
-    ["/pins", JSON.stringify(pins)],
-  ]);
+function harness({ onConnect = () => {}, systemKeys = "", pins = {}, pathApi = path } = {}) {
+  const { files, home, knownHostsFile, pinsFile } = trustStore(systemKeys, pins, pathApi);
   const servers = [{ name: "A", hostname: "old-host", port: 22 }];
   const fallbackHosts = [];
   const timers = new Map();
@@ -33,10 +26,10 @@ function harness({ onConnect = () => {}, systemKeys = "", pins = {} } = {}) {
     end() {}
   }
   const ctx = vm.createContext({
-    Buffer, Date, path, createHash, createHmac, randomUUID,
+    Buffer, Date, path: pathApi, createHash, createHmac, randomUUID,
     process: { env: {} }, ssh2: { Client },
     console: { warn() {}, error() {} },
-    homedir: () => "/home/test", KNOWN_HOSTS_FILE: "/pins",
+    homedir: () => home, KNOWN_HOSTS_FILE: pinsFile,
     setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
     existsSync: (file) => files.has(file),
@@ -67,7 +60,7 @@ function harness({ onConnect = () => {}, systemKeys = "", pins = {} } = {}) {
     + "\n};";
   vm.runInContext(code, ctx);
   return {
-    ...ctx, files, servers, fallbackHosts, timers, clients,
+    ...ctx, files, knownHostsFile, pinsFile, servers, fallbackHosts, timers, clients,
     exec: (body = {}) => ctx.route({ body: { server: "A", command: "true", ...body } }, {}, "/api/exec", "POST"),
     remove: (body) => ctx.route({ body }, {}, "/api/known-hosts/remove", "POST"),
   };
@@ -169,11 +162,11 @@ for (const port of [22, 2222]) {
     assert.equal(result.status, 200);
     assert.equal(result.body.removedStore, 1);
     assert.equal(result.body.removedSys, port === 22 ? 1 : 2);
-    const pins = JSON.parse(h.files.get("/pins"));
+    const pins = JSON.parse(h.files.get(h.pinsFile));
     assert.equal(pins[`host:${port}`], undefined);
     assert.ok(pins[`host:${port === 22 ? 2222 : 22}`]);
-    assert.equal(h.files.get("/home/test/.ssh/known_hosts.agy-ssh.bak"), systemKeys);
-    assert.match(h.files.get("/home/test/.ssh/known_hosts"), /other-host/);
+    assert.equal(h.files.get(h.knownHostsFile + ".agy-ssh.bak"), systemKeys);
+    assert.match(h.files.get(h.knownHostsFile), /other-host/);
     // Exercise the in-memory store too: the endpoint has already been removed.
     assert.equal((await h.remove({ host: "host", port })).body.removedStore, 0);
   });
@@ -188,7 +181,7 @@ for (const port of [undefined, 2222]) {
       request: async (_url, opts) => { body = opts.body; return {}; },
       renderControls() {}, renderServerStates() {}, log() {},
     };
-    vm.runInNewContext(section(panel, "  async function updateHostKey()", "\n  }\n\n") + "\n  }\nthis.update = updateHostKey;", ctx);
+    vm.runInNewContext(section(panel, "  async function updateHostKey()", "  async function refresh()") + "this.update = updateHostKey;", ctx);
     await ctx.update();
     assert.equal(body.host, "host");
     assert.equal(body.port, port ?? 22);
@@ -203,9 +196,9 @@ test("host reset preserves unrelated aliases, pins, and comments on a shared sys
   const result = await h.remove({ host: "host", port: 22 });
   assert.equal(result.status, 200);
   assert.equal(result.body.removedSys, 1);
-  assert.equal(h.files.get("/home/test/.ssh/known_hosts"), "  alias\tssh-ed25519 a2V5 original comment\n");
-  assert.equal(JSON.parse(h.files.get("/pins"))["alias:22"], "alias-pin");
-  assert.match(h.files.get("/home/test/.ssh/known_hosts.agy-ssh.bak"), /host,alias/);
+  assert.equal(h.files.get(h.knownHostsFile), "  alias\tssh-ed25519 a2V5 original comment\n");
+  assert.equal(JSON.parse(h.files.get(h.pinsFile))["alias:22"], "alias-pin");
+  assert.match(h.files.get(h.knownHostsFile + ".agy-ssh.bak"), /host,alias/);
 });
 
 for (const all of [false, true]) {
@@ -225,5 +218,15 @@ for (const all of [false, true]) {
     assert.equal(h.manager.inFlight.size, 0);
     assert.equal(h.manager.pendingDefaults.size, 0);
     assert.equal(h.manager.aliases.size, 0);
+  });
+}
+
+for (const [dialect, pathApi] of [["POSIX", path.posix], ["Win32", path.win32]]) {
+  test(`host reset fixture uses consistent ${dialect} paths`, async () => {
+    const h = harness({ pathApi, systemKeys: "host ssh-ed25519 key\n", pins: { "host:22": "pin" } });
+    const result = await h.remove({ host: "host", port: 22 });
+    assert.equal(result.body.removedSys, 1); assert.equal(result.body.removedStore, 1);
+    assert.equal(h.files.get(h.knownHostsFile + ".agy-ssh.bak"), "host ssh-ed25519 key\n");
+    assert.equal(h.files.get(h.knownHostsFile), "");
   });
 }
