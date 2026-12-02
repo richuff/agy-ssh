@@ -1,3 +1,5 @@
+import { trustStore } from "./helpers/trust-store.mjs";
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -10,7 +12,7 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
-const source = readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 const mcpPath = new URL("../mcp-server.mjs", import.meta.url);
 function section(from, to) {
   const start = source.indexOf(from);
@@ -19,18 +21,18 @@ function section(from, to) {
   return source.slice(start, end);
 }
 const quiet = { warn() {}, error() {} };
-function verifier(systemKeys, pins = {}) {
-  const files = new Map([["/pins", JSON.stringify(pins)], ["/home/test/.ssh/known_hosts", systemKeys]]);
+function verifier(systemKeys, pins = {}, pathApi = path) {
+  const { files, home, knownHostsFile, pinsFile } = trustStore(systemKeys, pins, pathApi);
   const ctx = vm.createContext({
-    Buffer, path, createHash, createHmac, console: quiet,
-    homedir: () => "/home/test", KNOWN_HOSTS_FILE: "/pins",
+    Buffer, path: pathApi, createHash, createHmac, console: quiet,
+    homedir: () => home, KNOWN_HOSTS_FILE: pinsFile,
     existsSync: (file) => files.has(file), readFileSync: (file) => files.get(file),
     readJson: (file, fallback) => files.has(file) ? JSON.parse(files.get(file)) : fallback,
     writeJson: (file, value) => files.set(file, JSON.stringify(value)),
   });
   vm.runInContext(section("let knownHostsCache =", "function execSSHWithSsh2(")
     + "this.verify = createHostVerifier; this.match = matchKnownHostPattern;", ctx);
-  return { ...ctx, files };
+  return { ...ctx, files, knownHostsFile, pinsFile };
 }
 const key = Buffer.from("host public key");
 const keyBase64 = key.toString("base64");
@@ -45,9 +47,9 @@ for (const pattern of ["host", "*", "*.example", hashed("host")]) {
       const host = pattern === "*.example" ? "host.example" : "host";
       const h = verifier(`host ssh-ed25519 ${keyBase64}\n@revoked ${pattern} ssh-ed25519 ${keyBase64}\n`,
         cached ? { [`${host}:22`]: pin } : {});
-      const before = h.files.get("/pins");
+      const before = h.files.get(h.pinsFile);
       assert.equal(h.verify(host, 22)(key), false);
-      assert.equal(h.files.get("/pins"), before);
+      assert.equal(h.files.get(h.pinsFile), before);
     });
   }
 }
@@ -55,7 +57,7 @@ test("a newly added revocation overrides an already-loaded cache", () => {
   const h = verifier("");
   const verify = h.verify("host", 22);
   assert.equal(verify(key), true);
-  h.files.set("/home/test/.ssh/known_hosts", `@revoked host ssh-ed25519 ${keyBase64}\n`);
+  h.files.set(h.knownHostsFile, `@revoked host ssh-ed25519 ${keyBase64}\n`);
   assert.equal(verify(key), false);
 });
 test("revocations respect host, key, port, and negated patterns", () => {
@@ -68,7 +70,7 @@ test("revocations respect host, key, port, and negated patterns", () => {
 
 // Real POSIX shell processes behind a minimal ssh2 transport shim. This exercises
 // the production shell wrapper, stream listeners, queue, and completion parser.
-const hasShell = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+const hasShell = process.platform !== "win32" && spawnSync("sh", ["-c", "exit 0"]).status === 0;
 async function shellSession(t, { splitBytes = false, stderrDelay = 0 } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "agy-中文-"));
   const children = [];
@@ -294,3 +296,11 @@ test("directory fallback does not change the persistent terminal working directo
   assert.equal((await session.run("pwd", 2000)).stdout, dir);
   assert.equal(session.cwd, dir);
 });
+
+for (const [dialect, pathApi] of [["POSIX", path.posix], ["Win32", path.win32]]) {
+  test(`revocation fixture reads and enforces ${dialect} known_hosts paths`, () => {
+    const h = verifier(`@revoked host ssh-ed25519 ${keyBase64}\n`, { "host:22": pin }, pathApi);
+    const before = h.files.get(h.pinsFile);
+    assert.equal(h.verify("host", 22)(key), false); assert.equal(h.files.get(h.pinsFile), before);
+  });
+}

@@ -1,8 +1,8 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/panel.js", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/panel.js", import.meta.url));
 const start = source.indexOf("  let fileRequestGeneration"), end = source.indexOf("  function readFileAsBase64", start);
 assert.ok(start >= 0 && end > start);
 const items = (n) => Array.from({ length: n }, (_, i) => ({ name: `file-${i}`, type: "file", size: i }));

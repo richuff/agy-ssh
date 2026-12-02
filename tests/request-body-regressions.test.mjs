@@ -1,10 +1,10 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
 import http from "node:http";
 import { EventEmitter } from "node:events";
-const source = fs.readFileSync(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url), "utf8");
+const source = readSource(new URL("../sidecars/ssh-panel/server.mjs", import.meta.url));
 const code = source.slice(source.indexOf("function readBody("), source.indexOf("function normalizeCredBody("));
 function parser() {
   const ctx = vm.createContext({ Buffer, setTimeout, clearTimeout });

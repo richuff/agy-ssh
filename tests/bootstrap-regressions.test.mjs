@@ -1,10 +1,11 @@
+import { readSource } from "./helpers/source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
-const bootstrap = fs.readFileSync(new URL("../sidecars/ssh-panel/bootstrap.mjs", import.meta.url), "utf8");
+const bootstrap = readSource(new URL("../sidecars/ssh-panel/bootstrap.mjs", import.meta.url));
 function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 async function fixture(t, { stubborn = false, childExit = false, missingExecutable = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-supervisor-"));
