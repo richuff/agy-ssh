@@ -167,6 +167,8 @@ Safety and lifecycle notes:
 
 ### Panel responsiveness
 
+- Delayed upload/mkdir/delete completions refresh the directory only if their originating server is still selected; the remote operation itself is not cancelled on selection changes. Log polls that finish while the panel is closed discard the response before changing the DOM/prompt/cursor, so an unopened view does no late rendering and retained logs can be retried on reopening. Regression reproduction: `node tests/browser/panel-async-boundaries.mjs`.
+
 **Current optimization round: closed after the consolidated review.** See [PERFORMANCE.md](PERFORMANCE.md) for the reviewed paths, measured results, reproduction commands and known boundaries. Further changes should be driven by a reproducible bottleneck/profile, not an indefinite list of speculative micro-optimizations.
 
 - The closing pass reuses one natural-sort collator per remote directory listing, skips unchanged full-control/pagination property writes, and short-circuits server name/group search matches before formatting addresses. Sort order, control behavior and rendered snapshots match the baseline. Run all optional browser checks together with `npm run test:browser` after the documented runtime setup.

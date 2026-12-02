@@ -264,4 +264,20 @@ In Chromium, 100 unchanged full-control refreshes produce disabled-property assi
 
 See [PERFORMANCE.md](../../PERFORMANCE.md) for the complete review/stopping point and boundaries. This closes the current source-level optimization round, not all theoretical optimization opportunities. The sort remains synchronous, full payloads/retention are unchanged, guards still read the current DOM, and neither mocked operation counts nor isolated local sort timings measure production frame rate or real SSH end-to-end performance.
 
+### Delayed-response / selection and close boundaries
+
+```sh
+node tests/browser/panel-async-boundaries.mjs
+# Default baseline: PR29 merge
+node tests/browser/panel-async-boundaries.mjs 7d2fc38
+# Runner discovers this check automatically (12 comparisons total):
+npm run test:browser
+```
+
+This full-panel mocked-transport check holds a mutation response until the selection changes from server A to B. Before the fix, successful upload and mkdir responses list B using A's `/A` path; delete completion unnecessarily lists B's current `/B` directory. After the fix none of those completions issues a B directory request. The already-issued mutation remains directed to A and is allowed to finish. The upload's initial legitimate A directory load is not counted as an unwanted B refresh.
+
+A second fixture holds a log response, closes the actual panel dialog and then releases it. The old panel inserts a row and consumes its cursor despite being closed; the fixed panel leaves both untouched. Reopening retries that entry and inserts it once. A subsequent delayed reset response after closing used to clear the retained row/advance to the reset cursor; it now leaves them unchanged for the next open sync. Ten Node regressions also verify normal same-server refreshes, same-server navigation during delete, and a two-file upload staying bound to its original server across a selection change. Six of those tests fail against the baseline and all ten pass after the fix.
+
+This is a targeted bug/performance follow-up to the closed optimization review, not a claim to have removed all asynchronous races. Guards compare the selected server's name at completion; they do not add operation cancellation, full navigation-generation tracking or durable server identity. Closed-panel response discard does not abort the network request or cancel SSH work. Mocked delays reproduce unnecessary directory requests/DOM updates, not real SSH latency, CPU, memory or FPS measurements.
+
 **Limits:** these are reproducible reductions in redundant work, not end-user FPS measurements. Headless rendering, synthetic event bursts, instantaneous API replies, host hardware, GPU settings, remote output volume, and the actual Antigravity DOM differ from production. The emitted single-sample log timing is diagnostic only; do not derive a percentage speedup or FPS claim from it. Virtualized file/log lists and real remote SSH end-to-end profiling are not part of this change.
