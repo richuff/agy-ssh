@@ -1849,8 +1849,13 @@ async function handleHttpRequest(req, res) {
     if (p === "/api/credentials" && method === "POST") {
       const b = await readBody(req);
       const list = loadCreds();
-      const id = String(b.id || Date.now().toString(36));
+      // A timestamp is not an identity: concurrent creates or clock rollback
+      // must never turn a new credential into an update of an existing one.
+      const id = String(b.id || "cred-" + randomUUID());
       const i = list.findIndex((x) => x.id === id);
+      if (!b.id && i >= 0) {
+        return json(res, { ok: false, error: "凭据 ID 冲突，请重试" }, 409);
+      }
       const prev = list[i];
       const c = {
         id,
