@@ -21,7 +21,7 @@ function harness(withNav = true) {
       if (covered) { this.deliveries++; this.callback([{ target }]); }
     }
   }
-  const ctx = vm.createContext({ ITEM_ID: "menu", MutationObserver: Observer,
+  const ctx = vm.createContext({ previewRequestGeneration: 0, sessionSelectionGen: 0, releasePreviewObjectUrl() {}, dlg: { open: false }, ITEM_ID: "menu", MutationObserver: Observer,
     document: { body, hidden: false, querySelector: () => nav, getElementById: () => item,
       addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: (name) => listeners.delete(name) },
     performMenuMount() { mounts++; if (nav) item ||= {}; return !!nav; }, panel: { open: false }, syncTerminalLogs() { syncs++; },

@@ -62,7 +62,9 @@ async function measure(source) {
     }
     document.querySelector("[data-panel]").close(); return counts;
   });
-  await page.clock.runFor(1);
+  // Native dialog close events are queued on the rendering task source.
+  await page.clock.runFor(32);
+  await page.waitForFunction(() => ![...window.activeIntervals.values()].includes(1200));
   assert.deepEqual(await page.evaluate(() => [...window.activeIntervals.values()]), [2000]);
   await page.evaluate(() => { window.setHidden(true); window.setHidden(false); });
   assert.equal(await page.locator("[data-panel]").evaluate((el) => el.open), false);
@@ -83,7 +85,7 @@ async function measure(source) {
   await page.close(); return { hidden, resumed, openedHiddenIntervals, rapidHideCounts: [...new Set(transitions)], cleanupPassed: true };
 }
 try {
-  const baselineRef = process.argv[2] || "96207d3";
+  const baselineRef = process.argv[2] || "c9ef929";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   const current = await measure(fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"));
   assert.deepEqual(current.hidden.intervals, []); assert.deepEqual(current.hidden.callbacks, {});

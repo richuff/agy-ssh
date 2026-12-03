@@ -44,6 +44,19 @@ test("multi-file upload remains bound to its original server without refreshing 
   assert.equal(h.pending.length, 2); assert.equal(h.pending[1].options.body.server, "A");
   h.pending[1].resolve({ ok: true }); await task; assert.deepEqual(h.loads, []);
 });
+for (const kind of ["upload", "mkdir", "delete"]) {
+  test(`${kind} preserves original session and skips refresh after switching tabs`, async () => {
+    const h = operations(); h.ctx.activeSessionId = "a1";
+    h.ctx.fileCredentialPayload = server => ({ server, session: h.ctx.activeSessionId });
+    let task;
+    if (kind === "upload") { task = h.ctx.uploadFiles([{ name: "file", size: 1 }]); await new Promise(setImmediate); }
+    else if (kind === "mkdir") { h.ctx.promptNewFolder(); h.ctx.activeSessionId = "a2"; task = h.submit()({ get: () => "folder" }); }
+    else { h.ctx.confirmDeleteRemoteItem("/A/file", "file"); h.ctx.activeSessionId = "a2"; task = h.submit()(); }
+    assert.equal(h.pending[0].options.body.session, "a1");
+    h.ctx.activeSessionId = "a2"; h.pending[0].resolve({ ok: true }); await task;
+    assert.deepEqual(h.loads, []);
+  });
+}
 function poller() {
   const pending = [], children = []; let prompts = 0;
   const ctx = vm.createContext({ current: { name: "A" }, panel: { open: true }, document: { hidden: false }, lastSyncServer: null, lastSyncCursor: null,

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { launchBrowser } from "./runtime.mjs";
 const hash = (value) => createHash("sha256").update(value).digest("hex");
-const baselineRef = process.argv[2] || "e85a33a";
+const baselineRef = process.argv[2] || "48c3c5d";
 const beforeServer = execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/server.mjs`], { encoding: "utf8" });
 const afterServer = fs.readFileSync("sidecars/ssh-panel/server.mjs", "utf8");
 let state = 123;
@@ -51,7 +51,7 @@ async function measurePanel(source, sorted) {
         connectionResults.set(current.name,{state:"ok"});input.value="printf test";renderServers();renderControls();},
       change(online,busy,loading,keyChanged,offer,page,refreshing){serviceAvailable=online;activity=busy?"执行中…":"";filesLoading=loading;filePage=page;refreshBtn.disabled=refreshing;
         connectionResults.set(current.name,{state:keyChanged?"failed":"ok",hostKeyChanged:keyChanged});sessionCredentials.set(current.name,{offerSave:offer});renderControls();},
-      snapshot(){return [...root.querySelectorAll("button,input,[data-status],[data-host-key],[data-credential-offer]")].map(el=>({tag:el.tagName,disabled:el.disabled,hidden:el.hidden,state:el.dataset.state,text:el.matches("[data-status]")?el.textContent:undefined}));}
+      snapshot(){return [...root.querySelectorAll("button,input,[data-status],[data-host-key],[data-credential-offer]")].filter(el=>!el.matches("[data-session-add]")).map(el=>({tag:el.tagName,disabled:el.disabled,hidden:el.hidden,state:el.dataset.state,text:el.matches("[data-status]")?el.textContent:undefined}));}
     };
     return "injected";`);
   await page.addScriptTag({ content: source });

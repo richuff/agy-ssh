@@ -63,7 +63,7 @@ async function measure(source) {
   return {refreshes,closed,closedReset};
 }
 try {
-  const baselineRef=process.argv[2]||"7d2fc38";
+  const baselineRef=process.argv[2]||"e114071";
   const baseline=await measure(execFileSync("git",["show",`${baselineRef}:sidecars/ssh-panel/panel.js`],{encoding:"utf8"}));
   const current=await measure(fs.readFileSync("sidecars/ssh-panel/panel.js","utf8"));
   for(const kind of ["upload","mkdir","delete"]){assert.equal(baseline.refreshes[kind].length,1);assert.equal(baseline.refreshes[kind][0].server,"B");assert.deepEqual(current.refreshes[kind],[]);}

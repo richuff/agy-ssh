@@ -14,8 +14,16 @@ async function measure(source) {
   await page.goto("http://panel.test/");
   await page.evaluate(() => {
     window.calls = [];
+    const sessions = [];
     window.fetch = async (url, opts) => {
-      window.calls.push({ url, body: opts.body ? JSON.parse(opts.body) : {} });
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      window.calls.push({ url, body });
+      if (url.endsWith("/api/sessions/start")) {
+        const session = { id: `test-${sessions.length}`, server: body.server, cwd: "~" };
+        sessions.push(session);
+        return { json: async () => ({ ok: true, session }) };
+      }
+      if (url.endsWith("/api/sessions/list")) return { json: async () => ({ ok: true, sessions }) };
       return { json: async () => ({ ok: true, logs: [], cursor: "test:0", history: [] }) };
     };
   });
@@ -87,7 +95,7 @@ async function measure(source) {
   return counts;
 }
 try {
-  const baselineRef = process.argv[2] || "9a351d1";
+  const baselineRef = process.argv[2] || "4d4ff4c";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   const current = await measure(fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"));
   assert.equal(current.commandDisabledAssignments, 1);

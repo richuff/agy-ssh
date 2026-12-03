@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v23";
+  const PANEL_VERSION = "20261201-v24";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -1450,6 +1450,8 @@
 
   function fileCredentialPayload(serverName) {
     const base = connectionBody(serverName);
+    if (typeof activeSessionId === "string" && typeof activeSessions !== "undefined" &&
+        activeSessions.some((s) => s.id === activeSessionId && s.server === serverName)) base.session = activeSessionId;
     const draft = sessionCredentials.get(serverName);
     if (draft) {
       return { ...base, credential: { username: draft.username, password: draft.password, hostname: draft.hostname, port: draft.port } };
@@ -1461,7 +1463,8 @@
   let pendingFileLoad = null;
   function loadRemoteFiles(targetPath) {
     const requested = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")) || "~";
-    const key = JSON.stringify([current?.name, serviceAvailable, requested]);
+    const key = JSON.stringify([current?.name, serviceAvailable, requested,
+      typeof activeSessionId === "string" ? activeSessionId : ""]);
     if (pendingFileLoad?.key === key) return pendingFileLoad.promise;
     const request = { key, promise: null };
     pendingFileLoad = request;
@@ -1481,6 +1484,10 @@
       return;
     }
     const srvName = current.name;
+    const sessionId = typeof activeSessionId === "string" ? activeSessionId : "";
+    const credentialPayload = fileCredentialPayload(srvName);
+    const isCurrent = () => current?.name === srvName && generation === fileRequestGeneration &&
+      (typeof activeSessionId === "string" ? activeSessionId : "") === sessionId;
     const reqPath = (targetPath !== undefined ? targetPath : (currentFileDir || currentServerCwd || "~")) || "~";
     filesLoading = true;
     renderControls();
@@ -1489,17 +1496,17 @@
     try {
       let res = await api("/api/files/list", {
         method: "POST",
-        body: { ...fileCredentialPayload(srvName), path: reqPath },
+        body: { ...credentialPayload, path: reqPath },
       }).catch(() => null);
 
-      if (!res || res.error === "Not found" || res.error === "not found") {
+      if ((!res || res.error === "Not found" || res.error === "not found") && !credentialPayload.session) {
         res = await api(`/api/files?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(reqPath)}`);
       }
       if (!res || !res.ok) {
         throw new Error(res?.error || "无法读取远程目录");
       }
 
-      if (current?.name !== srvName || generation !== fileRequestGeneration) return;
+      if (!isCurrent()) return;
       currentFileDir = res.path || reqPath;
       lastFileServer = srvName;
       filePathInput.value = currentFileDir;
@@ -1507,7 +1514,7 @@
       fileItems = Array.isArray(res.items) ? res.items : (Array.isArray(res.files) ? res.files : []);
       renderFileList();
     } catch (err) {
-      if (current?.name === srvName && generation === fileRequestGeneration) {
+      if (isCurrent()) {
         fileListEl.innerHTML = `<p class="as-empty"><strong>读取目录失败</strong>${esc(err.message)}</p>`;
         fileSummaryEl.textContent = "加载失败";
       }
@@ -1611,6 +1618,8 @@
     if (!current || !serviceAvailable || !fileList?.length) return;
     const files = Array.from(fileList);
     const srvName = current.name;
+    const credentialPayload = fileCredentialPayload(srvName);
+    const sessionId = typeof activeSessionId === "string" ? activeSessionId : "";
     const remoteDir = filePathInput.value || currentFileDir || currentServerCwd || "~";
 
     if (!filesOpen) setFilesOpen(true);
@@ -1624,7 +1633,7 @@
         const res = await api("/api/files/upload", {
           method: "POST",
           body: {
-            ...fileCredentialPayload(srvName),
+            ...credentialPayload,
             server: srvName,
             remoteDir,
             path: remoteDir,
@@ -1644,26 +1653,27 @@
     if (successCount > 0) {
       showToast(`已成功上传 ${successCount} 个文件至 ${remoteDir}`, "ok", 3500);
       // The transfer remains bound to srvName even if selection changes.
-      if (current?.name === srvName) await loadRemoteFiles(remoteDir);
+      if (current?.name === srvName && (typeof activeSessionId === "string" ? activeSessionId : "") === sessionId) await loadRemoteFiles(remoteDir);
     }
   }
 
   async function downloadRemoteFile(remotePath, filename) {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
+    const credentialPayload = fileCredentialPayload(srvName);
     showToast(`正在下载 ${filename}…`, "info", 0);
     try {
       let res = await api("/api/files/download", {
         method: "POST",
-        body: { ...fileCredentialPayload(srvName), path: remotePath },
+        body: { ...credentialPayload, path: remotePath },
       }).catch(() => null);
       if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api("/api/files/read", {
           method: "POST",
-          body: { ...fileCredentialPayload(srvName), path: remotePath },
+          body: { ...credentialPayload, path: remotePath },
         }).catch(() => null);
       }
-      if (!res || res.error === "Not found" || res.error === "not found") {
+      if ((!res || res.error === "Not found" || res.error === "not found") && !credentialPayload.session) {
         res = await api(`/api/files/download?server=${encodeURIComponent(srvName)}&path=${encodeURIComponent(remotePath)}`);
       }
       if (!res || !res.ok || typeof res.contentBase64 !== "string") {
@@ -1713,6 +1723,14 @@
       }
     }
     return bytes;
+  }
+
+  let previewRequestGeneration = 0;
+  let previewDialogGeneration = 0;
+  let previewObjectUrl = null;
+  function releasePreviewObjectUrl() {
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = null;
   }
 
   function detectPreviewImageMime(filename) {
@@ -1765,7 +1783,10 @@
   function renderCodeViewerHtml(text) {
     const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
     const highlight = lines.length <= 3000 && text.length <= 200 * 1024;
-    return `<div class="as-code-view">${lines.map((line, idx) =>
+    const visible = lines.slice(0, 3000);
+    const notice = lines.length > visible.length
+      ? '<div class="as-preview-notice">仅显示前 3000 行；复制或下载可获取完整内容。</div>' : "";
+    return `${notice}<div class="as-code-view">${visible.map((line, idx) =>
       `<div class="as-code-line"><span class="as-code-ln">${idx + 1}</span><span class="as-code-src">${highlight ? (highlightCodeLineHtml(line) || " ") : (esc(line) || " ")}</span></div>`
     ).join("")}</div>`;
   }
@@ -1773,6 +1794,13 @@
   async function previewRemoteFile(remotePath, itemName) {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
+    const generation = ++previewRequestGeneration;
+    const dialogGeneration = previewDialogGeneration;
+    const sessionId = typeof activeSessionId === "string" ? activeSessionId : "";
+    const credentialPayload = fileCredentialPayload(srvName);
+    const isCurrent = () => !panelDisposed && panel.open && current?.name === srvName &&
+      generation === previewRequestGeneration && dialogGeneration === previewDialogGeneration &&
+      (typeof activeSessionId === "string" ? activeSessionId : "") === sessionId;
     const filename = itemName || remotePath.split("/").pop() || "file";
     const item = fileItems.find((x) => x && x.name === filename) || null;
     const PREVIEW_MAX_BYTES = 512 * 1024;
@@ -1788,7 +1816,13 @@
         wide: true,
         hideFooter: true,
         headActions: [
-          { iconName: "download", title: "下载文件", onClick: () => void downloadRemoteFile(remotePath, filename) },
+          { iconName: "download", title: "下载文件", onClick: () => {
+            if (current?.name !== srvName || (typeof activeSessionId === "string" ? activeSessionId : "") !== sessionId) {
+              showToast("会话已切换，请重新打开预览后下载", "error", 2600);
+              return;
+            }
+            void downloadRemoteFile(remotePath, filename);
+          } },
           { iconName: "close", title: "关闭", onClick: () => dlg.close() },
         ],
       });
@@ -1796,21 +1830,29 @@
     }
 
     showToast(`正在加载预览 ${filename}…`, "info", 0);
+    let imageUrl = null;
     try {
       let res = await api("/api/files/read", {
         method: "POST",
-        body: { ...fileCredentialPayload(srvName), path: remotePath },
+        body: { ...credentialPayload, path: remotePath, maxBytes: PREVIEW_MAX_BYTES },
       }).catch(() => null);
+      if (!isCurrent()) return;
       if (!res || res.error === "Not found" || res.error === "not found") {
         res = await api("/api/files/download", {
           method: "POST",
-          body: { ...fileCredentialPayload(srvName), path: remotePath },
+          body: { ...credentialPayload, path: remotePath, maxBytes: PREVIEW_MAX_BYTES },
         }).catch(() => null);
       }
+      if (!isCurrent()) return;
       if (!res || !res.ok || typeof res.contentBase64 !== "string") {
         throw new Error(res?.error || "读取文件失败");
       }
-      const bytes = await decodeDownloadBase64(res.contentBase64);
+      const encoded = res.contentBase64;
+      const estimatedBytes = Math.floor(encoded.length * 3 / 4) - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
+      if (estimatedBytes > PREVIEW_MAX_BYTES) throw new Error("文件超过在线预览上限，请下载查看");
+      const bytes = await decodeDownloadBase64(encoded);
+      if (!isCurrent()) return;
+      if (bytes.length > PREVIEW_MAX_BYTES) throw new Error("文件超过在线预览上限，请下载查看");
       const mime = detectPreviewImageMime(filename);
       const isBinary = !mime && isLikelyBinaryBytes(bytes);
       const textContent = (!mime && !isBinary) ? new TextDecoder("utf-8", { fatal: false }).decode(bytes) : "";
@@ -1823,8 +1865,8 @@
           ${item?.mtime ? `<span>${esc(item.mtime)}</span>` : ""}
         </div>`;
       if (mime) {
-        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-        bodyHtml += `<div class="as-preview-img-wrap"><img src="${esc(blobUrl)}" alt="${esc(filename)}"></div>`;
+        imageUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        bodyHtml += `<div class="as-preview-img-wrap"><img src="${esc(imageUrl)}" alt="${esc(filename)}"></div>`;
       } else if (isBinary) {
         bodyHtml += `<div class="as-preview-notice">检测到二进制文件，暂不支持文本预览，请点击右上角下载图标。</div>`;
       } else {
@@ -1846,12 +1888,22 @@
           },
         });
       }
-      headActions.push({ iconName: "download", title: "下载文件", onClick: () => void downloadRemoteFile(remotePath, filename) });
+      headActions.push({ iconName: "download", title: "下载文件", onClick: () => {
+            if (current?.name !== srvName || (typeof activeSessionId === "string" ? activeSessionId : "") !== sessionId) {
+              showToast("会话已切换，请重新打开预览后下载", "error", 2600);
+              return;
+            }
+            void downloadRemoteFile(remotePath, filename);
+          } });
       headActions.push({ iconName: "close", title: "关闭", onClick: () => dlg.close() });
 
       showToast(`已加载 ${filename}`, "ok", 1800);
       openDialog(filename, bodyHtml, null, { wide: true, hideFooter: true, headActions });
+      previewObjectUrl = imageUrl;
+      imageUrl = null;
     } catch (err) {
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      if (!isCurrent()) return;
       showToast(`预览失败: ${err.message}`, "error", 3800);
     }
   }
@@ -1859,6 +1911,8 @@
   function promptNewFolder() {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
+    const credentialPayload = fileCredentialPayload(srvName);
+    const sessionId = typeof activeSessionId === "string" ? activeSessionId : "";
     const baseDir = filePathInput.value || currentFileDir || currentServerCwd || "~";
     const fields = `
       <label class="as-field">新建文件夹名称
@@ -1871,23 +1925,25 @@
       if (!name) throw new Error("请输入文件夹名称");
       await request("/api/files/mkdir", {
         method: "POST",
-        body: { ...fileCredentialPayload(srvName), path: baseDir, name },
+        body: { ...credentialPayload, path: baseDir, name },
       });
       showToast(`已创建文件夹 ${name}`, "ok", 2600);
-      if (current?.name === srvName) await loadRemoteFiles(baseDir);
+      if (current?.name === srvName && (typeof activeSessionId === "string" ? activeSessionId : "") === sessionId) await loadRemoteFiles(baseDir);
     }, { confirmLabel: "创建" });
   }
 
   function confirmDeleteRemoteItem(remotePath, itemName) {
     if (!current || !serviceAvailable) return;
     const srvName = current.name;
+    const credentialPayload = fileCredentialPayload(srvName);
+    const sessionId = typeof activeSessionId === "string" ? activeSessionId : "";
     showConfirm("删除远程文件/目录", `确定要删除远程路径「${remotePath}」吗？此操作不可撤销。`, async () => {
       await request("/api/files/delete", {
         method: "POST",
-        body: { ...fileCredentialPayload(srvName), path: remotePath },
+        body: { ...credentialPayload, path: remotePath },
       });
       showToast(`已删除 ${itemName}`, "ok", 2600);
-      if (current?.name === srvName) await loadRemoteFiles(currentFileDir);
+      if (current?.name === srvName && (typeof activeSessionId === "string" ? activeSessionId : "") === sessionId) await loadRemoteFiles(currentFileDir);
     });
   }
 
@@ -2170,10 +2226,10 @@
   async function syncTerminalLogs(forceFull = false) {
     if (!current || !panel.open || document.hidden) return;
     const name = current.name;
-    if (!forceFull && logRequestInFlight?.name === name) return;
-    const generation = ++logRequestGeneration;
-    logRequestInFlight = { name, generation };
     const sessId = typeof activeSessionId === "string" ? activeSessionId : "";
+    if (!forceFull && logRequestInFlight?.name === name && logRequestInFlight.session === sessId) return;
+    const generation = ++logRequestGeneration;
+    logRequestInFlight = { name, session: sessId, generation };
     const sessChanged = typeof lastSyncSession === "string" && lastSyncSession !== sessId;
     const serverChanged = lastSyncServer !== name || sessChanged;
     if (serverChanged || forceFull) {
@@ -2190,7 +2246,8 @@
         ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}${sessQuery}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}${sessQuery}`;
       const res = await api(url);
-      if (!res.ok || !panel.open || current?.name !== name || generation !== logRequestGeneration || document.hidden) return;
+      if (!res.ok || !panel.open || current?.name !== name || generation !== logRequestGeneration || document.hidden ||
+          (typeof activeSessionId === "string" ? activeSessionId : "") !== sessId) return;
 
       if (res.reset) {
         renderedLogIds.clear();
@@ -2238,18 +2295,18 @@
 
   async function clearTerminalLogs() {
     const name = current?.name;
+    const sessId = typeof activeSessionId === "string" ? activeSessionId : "";
     const generation = ++logRequestGeneration;
-    logRequestInFlight = name ? { name, generation } : null;
+    logRequestInFlight = name ? { name, session: sessId, generation } : null;
     lastSyncCursor = null;
     renderedLogIds.clear();
     out.replaceChildren();
     if (!name) return;
     try {
-      const sessQuery = (typeof activeSessionId === "string" && activeSessionId)
-        ? `&session=${encodeURIComponent(activeSessionId)}`
-        : "";
+      const sessQuery = sessId ? `&session=${encodeURIComponent(sessId)}` : "";
       const res = await api(`/api/terminal/logs?server=${encodeURIComponent(name)}${sessQuery}`, { method: "DELETE" });
-      if (current?.name === name && generation === logRequestGeneration && res.ok) {
+      if (current?.name === name && generation === logRequestGeneration && res.ok &&
+          (typeof activeSessionId === "string" ? activeSessionId : "") === sessId) {
         lastSyncCursor = typeof res.cursor === "string" ? res.cursor : null;
       }
     } catch (e) {
@@ -2280,6 +2337,7 @@
   }
 
   function renderCurrent() {
+    previewRequestGeneration++;
     const host = $("[data-host]");
     const address = $("[data-address]");
     host.textContent = current?.name || "未选择主机";
@@ -2330,6 +2388,8 @@
   }
 
   function openDialog(title, formContent, onSubmit, options = {}) {
+    previewDialogGeneration++;
+    releasePreviewObjectUrl();
     const { confirmLabel = "保存", destructive = false, onRemove = null, wide = false, hideFooter = false, headActions = [] } = options;
     saveDialog = onSubmit;
     dlg.classList.toggle("as-dialog-wide", !!wide);
@@ -2638,6 +2698,9 @@
     if (dlgOk.disabled) event.preventDefault();
   });
   dlg.addEventListener("close", () => {
+    if (dlg.open) return; // Ignore a queued close event after a new dialog opened.
+    previewDialogGeneration++;
+    releasePreviewObjectUrl();
     dlgBody.replaceChildren();
     saveDialog = null;
   });
@@ -2717,6 +2780,7 @@
   const sessionAddBtn = $("[data-session-add]");
 
   let sessionsLoadGen = 0;
+  let sessionSelectionGen = 0;
 
   function renderSessionTabs() {
     if (!sessionTabsEl || !sessionAddBtn) return;
@@ -2746,6 +2810,7 @@
         void closeSessionById(s.id);
       });
       tab.addEventListener("click", () => {
+        sessionSelectionGen++;
         activeSessionId = s.id;
         const targetSrv = servers.find((srv) => srv.name === s.server);
         if (targetSrv && current?.name !== targetSrv.name) {
@@ -2768,9 +2833,9 @@
     const gen = ++sessionsLoadGen;
     try {
       const r = await api("/api/sessions/list", { method: "POST", body: {} });
-      if (gen !== sessionsLoadGen || !r || !r.ok) return;
+      if (panelDisposed || gen !== sessionsLoadGen || !r || !r.ok) return;
       activeSessions = Array.isArray(r.sessions) ? r.sessions : [];
-      if (activeSessionId && !activeSessions.some((s) => s.id === activeSessionId)) {
+      if (activeSessionId && !activeSessions.some((s) => s.id === activeSessionId && s.server === current?.name)) {
         activeSessionId = "";
       }
       if (!activeSessionId && current) {
@@ -2790,6 +2855,7 @@
     const target = serverName || current?.name;
     if (!target || !serviceAvailable) return null;
     if (pendingSessionStarts.has(target)) return pendingSessionStarts.get(target);
+    const selection = ++sessionSelectionGen;
     const task = (async () => {
       try {
         const r = await api("/api/sessions/start", {
@@ -2797,9 +2863,9 @@
           body: { ...connectionBody(target), server: target, source: "ui" },
         });
         if (!r || !r.ok || !r.session) throw new Error(r?.error || "创建会话失败");
-        activeSessionId = r.session.id;
+        if (!panelDisposed && current?.name === target && selection === sessionSelectionGen) activeSessionId = r.session.id;
         await loadSessionsList();
-        await syncTerminalLogs(true);
+        if (!panelDisposed && current?.name === target && selection === sessionSelectionGen) await syncTerminalLogs(true);
         showToast(`已新建会话 ${r.session.alias || ""} (${target})`, "ok", 2200);
         return r.session;
       } catch (err) {
@@ -2816,7 +2882,8 @@
   async function closeSessionById(sid) {
     if (!sid || !serviceAvailable) return;
     try {
-      await api("/api/sessions/close", { method: "POST", body: { session: sid } });
+      const result = await api("/api/sessions/close", { method: "POST", body: { session: sid } });
+      if (!result?.ok) throw new Error(result?.error || "关闭会话失败");
       if (activeSessionId === sid) activeSessionId = "";
       await loadSessionsList();
       await syncTerminalLogs(true);
@@ -2849,18 +2916,15 @@
         const created = await startNewSession(name);
         sid = created ? created.id : "";
       }
-      let result;
-      if (sid) {
-        result = await api("/api/sessions/send", {
-          method: "POST",
-          body: { session: sid, command: cmd, source: "ui" },
-        });
-      } else {
-        result = await api("/api/exec", {
-          method: "POST",
-          body: { ...connectionBody(name), command: cmd, source: "ui" },
-        });
-      }
+      // An explicit session start failed: do not retry through /exec, which can
+      // create a different session or fall back to one-shot execution.
+      if (!sid) throw new Error("会话创建失败，命令未执行");
+      const result = await api("/api/exec", {
+        method: "POST",
+        // Explicit session prevents fallback; connectionBody preserves the
+        // existing credential/identity checks when a login draft is present.
+        body: { ...connectionBody(name), session: sid, command: cmd, source: "ui" },
+      });
       await loadSessionsList();
       await syncTerminalLogs();
       if (result.error) log(name, "错误：" + result.error, "as-line-err");
@@ -2948,6 +3012,7 @@
     if (!row) return;
     const name = row.dataset.name;
     if (name !== current?.name) {
+      sessionSelectionGen++;
       current = servers.find((server) => server.name === name);
       input.value = "";
       lastFileServer = null;
@@ -3052,6 +3117,10 @@
   }
 
   panel.addEventListener("close", () => {
+    previewRequestGeneration++;
+    sessionSelectionGen++;
+    if (dlg.open) dlg.close();
+    releasePreviewObjectUrl();
     stopLogPolling();
     search.value = "";
     history.open = false;
@@ -3187,6 +3256,8 @@
 
   window.__agy_ssh_cleanup = () => {
     panelDisposed = true;
+    previewRequestGeneration++;
+    releasePreviewObjectUrl();
     cancelPendingUiFrames();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     try { mo.disconnect(); } catch (e) {}

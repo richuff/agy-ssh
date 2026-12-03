@@ -103,7 +103,7 @@ async function measure(source) {
   return result;
 }
 try {
-  const baselineRef = process.argv[2] || "a55abfb";
+  const baselineRef = process.argv[2] || "be418c2";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   const current = await measure(fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"));
   assert.equal(current.promptWrites, 0);

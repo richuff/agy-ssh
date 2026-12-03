@@ -28,6 +28,13 @@ async function measure(source) {
     Object.defineProperty(Element.prototype, "innerHTML", { ...html, set(value) { htmlInputChars += value.length; html.set.call(this, value); } });
     Object.defineProperty(Node.prototype, "textContent", { ...text, set(value) { textContentChars += value.length; text.set.call(this, value); } });
     window.__ansiCalls = 0;
+    // Highlight spans are an intentional new feature, not an output change.
+    // Unwrap only those spans; compare every other element/attribute/text byte.
+    const compatibilityHtml = node => {
+      const clone = node.cloneNode(true);
+      for (const span of clone.querySelectorAll('span[class^="as-hl-"]')) span.replaceWith(...span.childNodes);
+      return clone.outerHTML;
+    };
     const stdout = 'hello <&> " 中文🐈\tline\n'.repeat(50000);
     const stderr = '<script>window.__pwn=1</script><img src=x onerror="window.__pwn=1">\n'.repeat(1000);
     const el = f.renderLogEntry({ id: "large", source: "mcp", command: 'echo "<&>"', user: "root", host: "host", cwd: "/work", ms: 12, code: 2, stdout, stderr });
@@ -35,7 +42,7 @@ async function measure(source) {
     const metrics = { htmlInputChars, textContentChars, ansiCalls: window.__ansiCalls,
       outputUtf16Chars: el.querySelector(".as-log-stdout").textContent.length + el.querySelector(".as-log-stderr").textContent.length,
       activeMarkupNodes: el.querySelectorAll("script,img").length, pwned: !!window.__pwn,
-      serialized: el.outerHTML, stdout: el.querySelector(".as-log-stdout").textContent, stderr: el.querySelector(".as-log-stderr").textContent };
+      serialized: compatibilityHtml(el), stdout: el.querySelector(".as-log-stdout").textContent, stderr: el.querySelector(".as-log-stderr").textContent };
     f.out.replaceChildren();
     // Differential compatibility corpus: compare complete serialized DOM and text.
     const corpus = [
@@ -50,7 +57,7 @@ async function measure(source) {
     ];
     const snapshots = corpus.map((entry, i) => {
       const n = f.renderLogEntry({ id: String(i), command: '<cmd>"', ...entry });
-      return { serialized: n.outerHTML, text: n.textContent };
+      return { serialized: compatibilityHtml(n), text: n.textContent };
     });
     return { metrics, snapshots };
   });
@@ -62,7 +69,7 @@ async function measure(source) {
   return { ...counts, serializedSha256: sha(serialized), stdoutSha256: sha(stdout), stderrSha256: sha(stderr), snapshots };
 }
 try {
-  const baselineRef = process.argv[2] || "417065f";
+  const baselineRef = process.argv[2] || "1052b27";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   const current = await measure(fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"));
   assert.equal(current.ansiCalls, 0); assert.ok(current.htmlInputChars < 1024);
@@ -74,7 +81,7 @@ try {
   const { snapshots: newSnapshots, ...newMetrics } = current;
   console.log(JSON.stringify({ browser: browser.version(), baselineRef, baseline: oldMetrics, current: newMetrics,
     compatibilityCases: newSnapshots.length,
-    note: "Mocked host; UTF-16 input-character/operation counts, not elapsed time, layout, memory or production FPS. Complete DOM and text hashes match the baseline." }, null, 2));
+    note: "Mocked host; UTF-16 input-character/operation counts, not elapsed time, layout, memory or production FPS. DOM hashes match after unwrapping only new syntax spans; text hashes match exactly." }, null, 2));
 } finally {
   await runtime.close();
 }
