@@ -52,7 +52,7 @@ async function fixture(source) {
   return { page, errors, metrics };
 }
 try {
-  const baselineRef = process.argv[2] || "b2274a7";
+  const baselineRef = process.argv[2] || "bab53fe";
   const before = await fixture(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   assert.deepEqual(before.errors, []);
   await before.page.close();

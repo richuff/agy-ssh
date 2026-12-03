@@ -193,6 +193,13 @@ Safety and lifecycle notes:
 
 ---
 
+## Session tabs and file previews
+
+- Terminal tabs select independent persistent sessions. Commands explicitly target the selected session and retain credential checks; a failed session start does not retry through another execution mode. Persistent MCP exec/batch logs carry session identity so they appear in the matching tab.
+- File operations use the selected session (including its relative-path context). Switching tabs does not cancel an already-issued operation; late directory/log/preview responses cannot replace another tab's view.
+- Click a file to preview text/code or supported images. Preview reads are capped at **512 KiB**, including when directory metadata is missing or stale. Text views mount at most **3,000 lines** with an explicit notice; copy/download preserves the complete accepted file. Larger or binary files can be downloaded using the title-bar icon; normal downloads retain the existing 10 MiB limit. Highlighting is heuristic, not a language parser or terminal emulator.
+- Preview image object URLs are released on replacement, close and cleanup. The injected panel version is `20261201-v24` so an older same-port panel is replaced during reinjection.
+
 ## Release readiness
 
 See [RELEASE_GATE.md](RELEASE_GATE.md) for the scope freeze and required Linux/Windows Node 22/24 checks, explicit skip coverage, browser comparisons and real Antigravity/SSH acceptance checklist. Passing Linux/mock tests alone is not release approval; this repository version is not automatically tagged or declared stable by a test count.

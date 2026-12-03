@@ -2144,6 +2144,8 @@ async function handleHttpRequest(req, res) {
         pushHistory({ server: name, session: s.id, command, ok: r.ok, ms, out: (r.stdout || "").slice(0, 500) });
 
         pushTerminalLog(name, {
+          session: s.id,
+          alias: s.alias,
           user: (s.cred && s.cred.username) || srv.user || user,
           host,
           cwd: r.cwd || s.cwd,
@@ -2230,6 +2232,8 @@ async function handleHttpRequest(req, res) {
           const ms = Date.now() - t0;
           audit({ server: name, session: s.id, command: cmd, ok: r.ok, ms, batch: true });
           pushTerminalLog(name, {
+            session: s.id,
+            alias: s.alias,
             user: (s.cred && s.cred.username) || srv.user || user,
             host,
             cwd: r.cwd || s.cwd,
@@ -2271,6 +2275,9 @@ async function handleHttpRequest(req, res) {
             const activeSessionId = sessionManager.serverDefaults.get(serverName);
             return activeSessionId ? sessionManager.sessions.get(activeSessionId) : null;
           })();
+      if (activeSession && activeSession.server !== serverName) {
+        return json(res, { ok: false, error: "会话不属于指定服务器" }, 409);
+      }
       const cred = srv ? connectionCredential(srv).credential : null;
       const user = (activeSession?.cred && activeSession.cred.username) ||
                    (cred && cred.username) || srv?.user || "user";
@@ -2297,8 +2304,12 @@ async function handleHttpRequest(req, res) {
     if (p === "/api/terminal/logs" && method === "DELETE") {
       const serverName = u.searchParams.get("server");
       const sessionParam = u.searchParams.get("session") || "";
+      if (sessionParam && !serverName) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
       if (serverName && sessionParam) {
         const target = sessionManager.get(sessionParam);
+        if (target && target.server !== serverName) {
+          return json(res, { ok: false, error: "会话不属于指定服务器" }, 409);
+        }
         const targetSid = target ? target.id : sessionParam;
         const list = serverTerminalLogs.get(serverName) || [];
         serverTerminalLogs.set(serverName, list.filter((item) => item.session !== targetSid));
@@ -2514,6 +2525,12 @@ async function handleHttpRequest(req, res) {
         return json(res, { ok: false, error: "缺少 server 或 path 参数" }, 400);
       }
       const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024; // 10MB safety cap (supports >=5MB required)
+      // Preview metadata may be stale or absent. Enforce its smaller bound while
+      // reading, not after allocating/downloading the normal 10MB response.
+      const maxBytes = b.maxBytes === undefined ? MAX_DOWNLOAD_BYTES : b.maxBytes;
+      if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > MAX_DOWNLOAD_BYTES) {
+        return json(res, { ok: false, error: "maxBytes 必须为 1 到 10485760 之间的整数" }, 400);
+      }
       let sftp;
       try {
         const context = await getSftpContext(srvName, b);
@@ -2521,7 +2538,7 @@ async function handleHttpRequest(req, res) {
         const resolvedTarget = await resolveRemotePath(sftp, context.session, targetPath);
         const filename = path.posix.basename(resolvedTarget);
 
-        const dataBuf = await readSftpFileBounded(sftp, resolvedTarget, MAX_DOWNLOAD_BYTES);
+        const dataBuf = await readSftpFileBounded(sftp, resolvedTarget, maxBytes);
 
         audit({ action: "files-download", server: srvName, path: resolvedTarget, size: dataBuf.length, ok: true });
         return json(res, {

@@ -9,7 +9,7 @@ function harness({ hidden = false, mounted = true } = {}) {
   let nextId = 0, mounts = 0, disconnects = 0;
   const panel = { open: false, addEventListener: (name, fn) => panelListeners.set(name, fn),
     showModal() { this.open = true; }, close() { this.open = false; panelListeners.get("close")(); } };
-  const ctx = vm.createContext({ panel, panelDisposed: false, logPollTimer: null, moTimer: null, mounted, menuPresent: mounted,
+  const ctx = vm.createContext({ previewRequestGeneration: 0, sessionSelectionGen: 0, releasePreviewObjectUrl() {}, dlg: { open: false }, panel, panelDisposed: false, logPollTimer: null, moTimer: null, mounted, menuPresent: mounted,
     document: { hidden, getElementById: () => ctx.menuPresent ? {} : null, addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: (name) => listeners.delete(name) },
     mountMenuItem() { mounts++; ctx.menuPresent = ctx.mounted; return ctx.mounted; }, ITEM_ID: "menu", mo: { disconnect() { disconnects++; } },
     syncTerminalLogs: (force) => syncs.push(force), refresh() {}, renderCurrent() {}, renderServers() {},

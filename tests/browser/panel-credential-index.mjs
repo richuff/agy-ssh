@@ -82,7 +82,7 @@ async function measure(source) {
   await page.close(); return { ...counts, snapshots };
 }
 try {
-  const baselineRef=process.argv[2]||"496913f";
+  const baselineRef=process.argv[2]||"cab6f31";
   const baseline=await measure(execFileSync("git",["show",`${baselineRef}:sidecars/ssh-panel/panel.js`],{encoding:"utf8"}));
   const current=await measure(fs.readFileSync("sidecars/ssh-panel/panel.js","utf8"));
   assert.equal(baseline.plainReads,2010000);assert.equal(current.plainReads,20000);

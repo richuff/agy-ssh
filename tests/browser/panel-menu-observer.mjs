@@ -80,7 +80,7 @@ async function measure(source) {
   return { ...counts, recoveryScope, repairsPassed: true, cleanupPassed: true };
 }
 try {
-  const baselineRef = process.argv[2] || "1519116";
+  const baselineRef = process.argv[2] || "811176b";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }));
   const current = await measure(fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"));
   assert.equal(current.unrelatedMutationCallbacks, 0); assert.equal(current.unrelatedMutationRecords, 0);

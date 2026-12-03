@@ -73,7 +73,7 @@ async function measure(panelSource, serverSource) {
   await page.close(); return metrics;
 }
 try {
-  const baselineRef = process.argv[2] || "5b6845a";
+  const baselineRef = process.argv[2] || "75508fb";
   const oldPanel = execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" });
   const oldServer = execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/server.mjs`], { encoding: "utf8" });
   const newPanel = fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8"), newServer = fs.readFileSync("sidecars/ssh-panel/server.mjs", "utf8");

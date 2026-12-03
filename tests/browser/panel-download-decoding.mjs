@@ -76,7 +76,7 @@ async function measure(source, mode) {
   return { ...metrics, downloadedBytes: actual.length, sha256: sha(actual) };
 }
 try {
-  const baselineRef = process.argv[2] || "d21a4aa";
+  const baselineRef = process.argv[2] || "dc77a99";
   const baseline = await measure(execFileSync("git", ["show", `${baselineRef}:sidecars/ssh-panel/panel.js`], { encoding: "utf8" }), "native");
   const source = fs.readFileSync("sidecars/ssh-panel/panel.js", "utf8");
   const native = await measure(source, "native"), fallback = await measure(source, "legacy"), timer = await measure(source, "timer");
