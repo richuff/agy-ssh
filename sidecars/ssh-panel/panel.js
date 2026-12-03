@@ -681,7 +681,9 @@
   #${ROOT_ID} .as-dialog{
     width:min(448px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto;
   }
-  #${ROOT_ID} .as-form h2{padding:15px 20px;border-bottom:1px solid var(--border);font-size:15.5px;font-weight:700}
+  #${ROOT_ID} .as-dlg-head{display:flex;align-items:center;gap:8px;padding:12px 14px 12px 20px;border-bottom:1px solid var(--border)}
+  #${ROOT_ID} .as-dlg-head h2{padding:0;border:none;font-size:15.5px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #${ROOT_ID} .as-dlg-head-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
   #${ROOT_ID} [data-dlg-body]{padding:16px 20px 0}
   #${ROOT_ID} .as-field{display:grid;gap:4px;min-width:0;margin-bottom:12px;font-weight:600;font-size:12.5px}
   #${ROOT_ID} .as-field input{
@@ -823,6 +825,7 @@
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
     upload: '<path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
     download: '<path d="M12 4v12m0 0-4-4m4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
     up: '<path d="m18 15-6-6-6 6"/>',
     dockSide: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
@@ -982,10 +985,13 @@
     </dialog>
     <dialog class="as-dialog" data-dlg aria-labelledby="agy-ssh-dialog-title">
       <form class="as-form" data-dlg-form>
-        <h2 id="agy-ssh-dialog-title" data-dlg-title></h2>
+        <div class="as-dlg-head">
+          <h2 id="agy-ssh-dialog-title" data-dlg-title></h2>
+          <div class="as-dlg-head-actions" data-dlg-head-actions></div>
+        </div>
         <div data-dlg-body></div>
         <p class="as-dlg-error" data-dlg-error role="alert" hidden></p>
-        <footer class="as-dlg-actions">
+        <footer class="as-dlg-actions" data-dlg-actions>
           <button class="as-btn as-quiet as-danger" type="button" data-delete-server hidden>删除服务器</button>
           <button class="as-btn" type="button" data-dlg-cancel>取消</button>
           <button class="as-btn as-primary" type="submit" data-dlg-ok>保存</button>
@@ -1774,11 +1780,18 @@
     if (item && Number(item.size) > PREVIEW_MAX_BYTES) {
       openDialog(filename, `
         <div class="as-preview-meta">
-          <span>路径: ${esc(remotePath)}</span>
-          <span>大小: ${esc(formatBytes(item.size))}</span>
+          <span>${esc(remotePath)}</span>
+          <span>${esc(formatBytes(item.size))}</span>
         </div>
-        <div class="as-preview-notice">文件超过在线预览上限（${esc(formatBytes(PREVIEW_MAX_BYTES))}），请直接下载查看。</div>
-      `, null, { wide: true });
+        <div class="as-preview-notice">文件超过在线预览上限（${esc(formatBytes(PREVIEW_MAX_BYTES))}），请点击右上角下载图标查看。</div>
+      `, null, {
+        wide: true,
+        hideFooter: true,
+        headActions: [
+          { iconName: "download", title: "下载文件", onClick: () => void downloadRemoteFile(remotePath, filename) },
+          { iconName: "close", title: "关闭", onClick: () => dlg.close() },
+        ],
+      });
       return;
     }
 
@@ -1804,36 +1817,40 @@
 
       let bodyHtml = `
         <div class="as-preview-meta">
-          <span>路径: ${esc(res.path || remotePath)}</span>
-          <span>大小: ${esc(formatBytes(bytes.length))}</span>
-          ${item?.permissions ? `<span>权限: ${esc(item.permissions)}</span>` : ""}
-          <span class="as-preview-actions">
-            ${!mime && !isBinary ? `<button type="button" class="as-btn as-xs" data-pv-copy>复制内容</button>` : ""}
-            <button type="button" class="as-btn as-xs as-primary" data-pv-dl>下载</button>
-          </span>
+          <span>${esc(res.path || remotePath)}</span>
+          <span>${esc(formatBytes(bytes.length))}</span>
+          ${item?.permissions ? `<span>${esc(item.permissions)}</span>` : ""}
+          ${item?.mtime ? `<span>${esc(item.mtime)}</span>` : ""}
         </div>`;
       if (mime) {
         const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
         bodyHtml += `<div class="as-preview-img-wrap"><img src="${esc(blobUrl)}" alt="${esc(filename)}"></div>`;
       } else if (isBinary) {
-        bodyHtml += `<div class="as-preview-notice">检测到二进制文件，暂不支持文本预览，请点击右上角「下载」。</div>`;
+        bodyHtml += `<div class="as-preview-notice">检测到二进制文件，暂不支持文本预览，请点击右上角下载图标。</div>`;
       } else {
         bodyHtml += renderCodeViewerHtml(textContent);
       }
 
+      const headActions = [];
+      if (!mime && !isBinary) {
+        headActions.push({
+          iconName: "copy",
+          title: "复制内容",
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(textContent);
+              showToast("已复制文件内容", "ok", 1800);
+            } catch {
+              showToast("复制失败", "error", 2200);
+            }
+          },
+        });
+      }
+      headActions.push({ iconName: "download", title: "下载文件", onClick: () => void downloadRemoteFile(remotePath, filename) });
+      headActions.push({ iconName: "close", title: "关闭", onClick: () => dlg.close() });
+
       showToast(`已加载 ${filename}`, "ok", 1800);
-      openDialog(filename, bodyHtml, null, { wide: true });
-      dlgBody.querySelector("[data-pv-dl]")?.addEventListener("click", () => {
-        void downloadRemoteFile(remotePath, filename);
-      });
-      dlgBody.querySelector("[data-pv-copy]")?.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(textContent);
-          showToast("已复制文件内容", "ok", 1800);
-        } catch {
-          showToast("复制失败", "error", 2200);
-        }
-      });
+      openDialog(filename, bodyHtml, null, { wide: true, hideFooter: true, headActions });
     } catch (err) {
       showToast(`预览失败: ${err.message}`, "error", 3800);
     }
@@ -2313,10 +2330,26 @@
   }
 
   function openDialog(title, formContent, onSubmit, options = {}) {
-    const { confirmLabel = "保存", destructive = false, onRemove = null, wide = false } = options;
+    const { confirmLabel = "保存", destructive = false, onRemove = null, wide = false, hideFooter = false, headActions = [] } = options;
     saveDialog = onSubmit;
     dlg.classList.toggle("as-dialog-wide", !!wide);
     $("[data-dlg-title]").textContent = title;
+    const headActsEl = $("[data-dlg-head-actions]");
+    if (headActsEl) {
+      headActsEl.textContent = "";
+      for (const ha of headActions) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "as-btn as-xs as-quiet as-icon-button";
+        b.title = ha.title || "";
+        b.setAttribute("aria-label", ha.title || "");
+        b.innerHTML = icon(ha.iconName);
+        b.addEventListener("click", ha.onClick);
+        headActsEl.appendChild(b);
+      }
+    }
+    const dlgActionsEl = $("[data-dlg-actions]");
+    if (dlgActionsEl) dlgActionsEl.hidden = !!hideFooter;
     dlgBody.innerHTML = formContent;
     dlgBody.querySelectorAll("input").forEach((i) => i.classList.add("no-focus-ring"));
     dlgError.hidden = true;
@@ -2327,7 +2360,7 @@
     deleteServerBtn.hidden = !onRemove;
     deleteServerBtn.onclick = onRemove;
     if (!dlg.open) dlg.showModal();
-    (dlgBody.querySelector("input") || dlgCancel).focus();
+    (dlgBody.querySelector("input") || (hideFooter ? headActsEl?.lastElementChild : dlgCancel) || dlgCancel).focus();
   }
 
   function showConfirm(title, message, onSubmit) {
@@ -2742,30 +2775,42 @@
       }
       if (!activeSessionId && current) {
         const match = activeSessions.find((s) => s.server === current.name);
-        if (match) activeSessionId = match.id;
+        if (match) {
+          activeSessionId = match.id;
+          void syncTerminalLogs(true);
+        }
       }
       renderSessionTabs();
     } catch {}
   }
 
+  const pendingSessionStarts = new Map();
+
   async function startNewSession(serverName) {
     const target = serverName || current?.name;
     if (!target || !serviceAvailable) return null;
-    try {
-      const r = await api("/api/sessions/start", {
-        method: "POST",
-        body: { ...connectionBody(target), server: target, source: "ui" },
-      });
-      if (!r || !r.ok || !r.session) throw new Error(r?.error || "创建会话失败");
-      activeSessionId = r.session.id;
-      await loadSessionsList();
-      await syncTerminalLogs(true);
-      showToast(`已新建会话 ${r.session.alias || ""} (${target})`, "ok", 2200);
-      return r.session;
-    } catch (err) {
-      showToast(`新建会话失败: ${err.message}`, "error", 3600);
-      return null;
-    }
+    if (pendingSessionStarts.has(target)) return pendingSessionStarts.get(target);
+    const task = (async () => {
+      try {
+        const r = await api("/api/sessions/start", {
+          method: "POST",
+          body: { ...connectionBody(target), server: target, source: "ui" },
+        });
+        if (!r || !r.ok || !r.session) throw new Error(r?.error || "创建会话失败");
+        activeSessionId = r.session.id;
+        await loadSessionsList();
+        await syncTerminalLogs(true);
+        showToast(`已新建会话 ${r.session.alias || ""} (${target})`, "ok", 2200);
+        return r.session;
+      } catch (err) {
+        showToast(`新建会话失败: ${err.message}`, "error", 3600);
+        return null;
+      } finally {
+        pendingSessionStarts.delete(target);
+      }
+    })();
+    pendingSessionStarts.set(target, task);
+    return task;
   }
 
   async function closeSessionById(sid) {
@@ -2898,16 +2943,21 @@
     renderServerStates();
   });
   search.addEventListener("input", () => searchRender.schedule());
-  srvList.addEventListener("click", (event) => {
+  srvList.addEventListener("click", async (event) => {
     const row = event.target.closest("[data-name]");
     if (!row) return;
     const name = row.dataset.name;
     if (name !== current?.name) {
       current = servers.find((server) => server.name === name);
-      const existing = activeSessions.find((s) => s.server === name);
-      activeSessionId = existing ? existing.id : "";
       input.value = "";
       lastFileServer = null;
+      let existing = activeSessions.find((s) => s.server === name);
+      if (!existing && serviceAvailable) {
+        await loadSessionsList();
+        if (current?.name !== name) return;
+        existing = activeSessions.find((s) => s.server === name);
+      }
+      activeSessionId = existing ? existing.id : "";
       renderCurrent();
       renderSessionTabs();
       if (!existing) void startNewSession(name);
