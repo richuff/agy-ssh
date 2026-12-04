@@ -1,6 +1,6 @@
 # agy-ssh
 
-> **🌐 [中文版 / Chinese Documentation](./README_zh.md)**
+> **🌐 [中文版 / Chinese Documentation](./README.zh-CN.md)**
 
 An embedded SSH server manager and persistent shell session environment for Google Antigravity. Provides a dedicated **SSH Manager** sidebar panel, an interactive Linux-style terminal, and a comprehensive **Model Context Protocol (MCP)** toolset for AI agents.
 
