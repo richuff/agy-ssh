@@ -1266,9 +1266,50 @@ if (IDLE_TIMEOUT_MS > 0) {
 /* ---------------- 内存级终端日志记录 (Antigravity 运行期间保留，关闭后自动随进程释放) ---------------- */
 const serverTerminalLogs = new Map(); // serverName -> Array<LogEntry>
 const terminalLogEpochs = new Map();
+const sessionTerminalLogs = new Map(); // sessionId -> Array<LogEntry>
+const sessionLogEpochs = new Map();
 let terminalLogSequence = 0;
 const MAX_TERMINAL_LOGS = Math.max(20, Math.min(500, Number(process.env.AGY_SSH_MAX_LOGS || 100)));
 const MAX_OUTPUT_CHARS = 30_000;
+let terminalLogsSaveTimer = null;
+
+function scheduleTerminalLogsSave() {
+  if (typeof fs === "undefined" || typeof DATA_DIR === "undefined" || typeof path === "undefined") return;
+  if (terminalLogsSaveTimer) return;
+  terminalLogsSaveTimer = setTimeout(() => {
+    terminalLogsSaveTimer = null;
+    try {
+      const payload = {
+        sequence: terminalLogSequence,
+        servers: Object.fromEntries([...serverTerminalLogs.entries()].map(([k, v]) => [k, v.slice(-MAX_TERMINAL_LOGS)])),
+        sessions: Object.fromEntries([...sessionTerminalLogs.entries()].slice(-30).map(([k, v]) => [k, v.slice(-MAX_TERMINAL_LOGS)])),
+      };
+      const file = path.join(DATA_DIR, "terminal-logs.json");
+      fs.writeFile(file, JSON.stringify(payload), () => {});
+    } catch {}
+  }, 800);
+  if (typeof terminalLogsSaveTimer.unref === "function") terminalLogsSaveTimer.unref();
+}
+
+(() => {
+  if (typeof fs === "undefined" || typeof DATA_DIR === "undefined" || typeof path === "undefined") return;
+  try {
+    const file = path.join(DATA_DIR, "terminal-logs.json");
+    if (!fs.existsSync(file)) return;
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Number.isSafeInteger(data?.sequence)) terminalLogSequence = data.sequence;
+    if (data?.servers && typeof data.servers === "object") {
+      for (const [k, v] of Object.entries(data.servers)) {
+        if (Array.isArray(v)) serverTerminalLogs.set(k, v.slice(-MAX_TERMINAL_LOGS));
+      }
+    }
+    if (data?.sessions && typeof data.sessions === "object") {
+      for (const [k, v] of Object.entries(data.sessions)) {
+        if (Array.isArray(v)) sessionTerminalLogs.set(k, v.slice(-MAX_TERMINAL_LOGS));
+      }
+    }
+  } catch {}
+})();
 
 function truncateTerminalOutput(str) {
   if (!str) return "";
@@ -1309,20 +1350,33 @@ function pushTerminalLog(serverName, entry) {
   while (list.length > MAX_TERMINAL_LOGS) {
     list.shift();
   }
+  if (logEntry.session) {
+    if (!sessionTerminalLogs.has(logEntry.session)) {
+      sessionTerminalLogs.set(logEntry.session, []);
+    }
+    const sList = sessionTerminalLogs.get(logEntry.session);
+    sList.push(logEntry);
+    while (sList.length > MAX_TERMINAL_LOGS) {
+      sList.shift();
+    }
+  }
+  scheduleTerminalLogsSave();
   return logEntry;
 }
 
-function getTerminalLogs(serverName, since = 0) {
-  const list = serverTerminalLogs.get(serverName) || [];
+function getTerminalLogs(serverName, since = 0, sessionId = "") {
+  const list = (sessionId ? sessionTerminalLogs.get(sessionId) : serverTerminalLogs.get(serverName)) || [];
   if (!since) return list.slice(-MAX_TERMINAL_LOGS);
   return list.filter((item) => item.timestamp > Number(since)).slice(-MAX_TERMINAL_LOGS);
 }
 
-// Cursors carry a per-server stream epoch so restart/clear cannot strand clients
-// behind a cursor from an earlier stream. Wall-clock timestamps are display only.
-function getTerminalLogPage(serverName, cursor = null, since = 0) {
-  if (!terminalLogEpochs.has(serverName)) terminalLogEpochs.set(serverName, randomUUID());
-  const epoch = terminalLogEpochs.get(serverName);
+// Cursors carry a per-server (or per-session) stream epoch so restart/clear
+// cannot strand clients behind a cursor from an earlier stream.
+function getTerminalLogPage(serverName, cursor = null, since = 0, sessionId = "") {
+  const epochMap = sessionId ? sessionLogEpochs : terminalLogEpochs;
+  const epochKey = sessionId || serverName;
+  if (!epochMap.has(epochKey)) epochMap.set(epochKey, randomUUID());
+  const epoch = epochMap.get(epochKey);
   let reset = false;
   let after = null;
   if (cursor !== null) {
@@ -1336,12 +1390,9 @@ function getTerminalLogPage(serverName, cursor = null, since = 0) {
   }
   let logs;
   if (cursor === null) {
-    logs = getTerminalLogs(serverName, since);
+    logs = getTerminalLogs(serverName, since, sessionId);
   } else {
-    const list = serverTerminalLogs.get(serverName) || [];
-    // Appends receive monotonically increasing global sequence numbers; each
-    // server retains that order. Locate only the unread tail, stopping at the
-    // first already-read entry instead of filtering the full retained history.
+    const list = (sessionId ? sessionTerminalLogs.get(sessionId) : serverTerminalLogs.get(serverName)) || [];
     let start = reset ? 0 : list.length;
     if (!reset) {
       while (start > 0 && list[start - 1].sequence > after) start--;
@@ -2270,7 +2321,7 @@ async function handleHttpRequest(req, res) {
 
       const srv = ensureServers().find((s) => s.name === serverName);
       const activeSession = sessionParam
-        ? sessionManager.get(sessionParam)
+        ? (sessionManager.sessions?.get(sessionParam) || sessionManager.get?.(sessionParam))
         : (() => {
             const activeSessionId = sessionManager.serverDefaults.get(serverName);
             return activeSessionId ? sessionManager.sessions.get(activeSessionId) : null;
@@ -2284,15 +2335,12 @@ async function handleHttpRequest(req, res) {
       const host = srv?.hostname || srv?.name || serverName;
       const cwd = activeSession?.cwd || "~";
 
-      const page = getTerminalLogPage(serverName, u.searchParams.get("cursor"), since);
-      if (sessionParam) {
-        const targetSid = activeSession ? activeSession.id : sessionParam;
-        page.logs = page.logs.filter((item) => item.session === targetSid);
-      }
+      const targetSid = sessionParam ? (activeSession ? activeSession.id : sessionParam) : "";
+      const page = getTerminalLogPage(serverName, u.searchParams.get("cursor"), since, targetSid);
       return json(res, {
         ok: true,
         server: serverName,
-        session: activeSession?.id || sessionParam || "",
+        session: targetSid,
         user,
         host,
         cwd,
@@ -2306,21 +2354,27 @@ async function handleHttpRequest(req, res) {
       const sessionParam = u.searchParams.get("session") || "";
       if (sessionParam && !serverName) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
       if (serverName && sessionParam) {
-        const target = sessionManager.get(sessionParam);
+        const target = sessionManager.sessions?.get(sessionParam) || sessionManager.get?.(sessionParam);
         if (target && target.server !== serverName) {
           return json(res, { ok: false, error: "会话不属于指定服务器" }, 409);
         }
         const targetSid = target ? target.id : sessionParam;
+        sessionTerminalLogs.delete(targetSid);
+        sessionLogEpochs.delete(targetSid);
         const list = serverTerminalLogs.get(serverName) || [];
         serverTerminalLogs.set(serverName, list.filter((item) => item.session !== targetSid));
-        terminalLogEpochs.delete(serverName);
+        scheduleTerminalLogsSave();
+        return json(res, { ok: true, cleared: true, cursor: getTerminalLogPage(serverName, null, 0, targetSid).cursor });
       } else if (serverName) {
         serverTerminalLogs.delete(serverName);
         terminalLogEpochs.delete(serverName);
       } else {
         serverTerminalLogs.clear();
         terminalLogEpochs.clear();
+        sessionTerminalLogs.clear();
+        sessionLogEpochs.clear();
       }
+      scheduleTerminalLogsSave();
       return json(res, { ok: true, cleared: true,
         ...(serverName ? { cursor: getTerminalLogPage(serverName).cursor } : {}) });
     }

@@ -2232,7 +2232,7 @@
     logRequestInFlight = { name, session: sessId, generation };
     const sessChanged = typeof lastSyncSession === "string" && lastSyncSession !== sessId;
     const serverChanged = lastSyncServer !== name || sessChanged;
-    if (serverChanged || forceFull) {
+    if (serverChanged) {
       lastSyncServer = name;
       if (typeof lastSyncSession === "string") lastSyncSession = sessId;
       lastSyncCursor = null;
@@ -2242,14 +2242,14 @@
 
     try {
       const sessQuery = sessId ? `&session=${encodeURIComponent(sessId)}` : "";
-      const url = lastSyncCursor
+      const url = (lastSyncCursor && !forceFull)
         ? `/api/terminal/logs?server=${encodeURIComponent(name)}&cursor=${encodeURIComponent(lastSyncCursor)}${sessQuery}`
         : `/api/terminal/logs?server=${encodeURIComponent(name)}${sessQuery}`;
       const res = await api(url);
       if (!res.ok || !panel.open || current?.name !== name || generation !== logRequestGeneration || document.hidden ||
           (typeof activeSessionId === "string" ? activeSessionId : "") !== sessId) return;
 
-      if (res.reset) {
+      if (res.reset || (forceFull && !serverChanged)) {
         renderedLogIds.clear();
         out.replaceChildren();
       }
