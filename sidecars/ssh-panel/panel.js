@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261201-v24";
+  const PANEL_VERSION = "20261214-v25";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -2810,6 +2810,16 @@
         void closeSessionById(s.id);
       });
       tab.addEventListener("click", () => {
+        const sameActiveTab = activeSessionId === s.id && current?.name === s.server;
+        const alreadyHasContent = sameActiveTab && (
+          renderedLogIds.size > 0 ||
+          !!out.querySelector?.(".as-log-entry") ||
+          (out.childElementCount > 0 && !out.querySelector?.(".as-term-welcome"))
+        );
+        if (alreadyHasContent) {
+          void syncTerminalLogs(false);
+          return;
+        }
         sessionSelectionGen++;
         activeSessionId = s.id;
         const targetSrv = servers.find((srv) => srv.name === s.server);
@@ -2841,8 +2851,11 @@
       if (!activeSessionId && current) {
         const match = activeSessions.find((s) => s.server === current.name);
         if (match) {
+          const sameRendered = typeof lastSyncServer !== "undefined" && lastSyncServer === current.name &&
+            typeof lastSyncSession !== "undefined" && lastSyncSession === match.id &&
+            typeof renderedLogIds !== "undefined" && (renderedLogIds.size > 0 || !!out?.querySelector?.(".as-log-entry"));
           activeSessionId = match.id;
-          void syncTerminalLogs(true);
+          void syncTerminalLogs(!sameRendered);
         }
       }
       renderSessionTabs();
@@ -3135,7 +3148,11 @@
     renderCurrent();
     panel.showModal();
     refresh();
-    syncTerminalLogs(true);
+    const hasExistingSessionContent = typeof current !== "undefined" && current &&
+      typeof lastSyncServer !== "undefined" && lastSyncServer === current.name &&
+      typeof lastSyncSession !== "undefined" && lastSyncSession === (typeof activeSessionId === "string" ? activeSessionId : "") &&
+      typeof renderedLogIds !== "undefined" && (renderedLogIds.size > 0 || !!out?.querySelector?.(".as-log-entry"));
+    syncTerminalLogs(!hasExistingSessionContent);
     startLogPolling();
   }
   window.__agy_ssh_open = open;
