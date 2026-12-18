@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261218-v26";
+  const PANEL_VERSION = "20261218-v27";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -2845,6 +2845,22 @@
       const r = await api("/api/sessions/list", { method: "POST", body: {} });
       if (panelDisposed || gen !== sessionsLoadGen || !r || !r.ok) return;
       activeSessions = Array.isArray(r.sessions) ? r.sessions : [];
+      if (typeof connectionResults !== "undefined") {
+        let stateSynced = false;
+        for (const s of activeSessions) {
+          if ((s.state === "ready" || s.state === "running") && s.server) {
+            const prev = connectionResults.get(s.server);
+            if (!prev || prev.state === "failed") {
+              connectionResults.set(s.server, { state: "ok" });
+              stateSynced = true;
+            }
+          }
+        }
+        if (stateSynced) {
+          if (typeof renderServerStates === "function") renderServerStates();
+          renderControls();
+        }
+      }
       if (activeSessionId && !activeSessions.some((s) => s.id === activeSessionId && s.server === current?.name)) {
         activeSessionId = "";
       }
@@ -2855,7 +2871,7 @@
             typeof lastSyncSession !== "undefined" && lastSyncSession === match.id &&
             typeof renderedLogIds !== "undefined" && (renderedLogIds.size > 0 || !!out?.querySelector?.(".as-log-entry"));
           activeSessionId = match.id;
-          void syncTerminalLogs(!sameRendered);
+          if (!sameRendered) void syncTerminalLogs(false);
         }
       }
       renderSessionTabs();
@@ -3005,7 +3021,10 @@
     renderControls();
     setService("正在刷新…");
     try {
-      await Promise.all([loadCredentials().then(() => loadServers()), loadHistory(), loadSessionsList()]);
+      await Promise.all([
+        loadCredentials().then(() => loadServers()).then(() => loadSessionsList()),
+        loadHistory(),
+      ]);
       if (filesOpen && current) {
         void loadRemoteFiles(currentFileDir || currentServerCwd || "~");
       }
@@ -3024,12 +3043,12 @@
     const row = event.target.closest("[data-name]");
     if (!row) return;
     const name = row.dataset.name;
+    let existing = activeSessions.find((s) => s.server === name);
     if (name !== current?.name) {
       sessionSelectionGen++;
       current = servers.find((server) => server.name === name);
       input.value = "";
       lastFileServer = null;
-      let existing = activeSessions.find((s) => s.server === name);
       if (!existing && serviceAvailable) {
         await loadSessionsList();
         if (current?.name !== name) return;
@@ -3039,7 +3058,15 @@
       renderCurrent();
       renderSessionTabs();
       if (!existing) void startNewSession(name);
-      else void syncTerminalLogs(true);
+    }
+    const alreadyConnected = existing && (existing.state === "ready" || existing.state === "running");
+    if (alreadyConnected && connectionResults.get(name)?.state !== "failed") {
+      if (connectionResults.get(name)?.state !== "ok") {
+        connectionResults.set(name, { state: "ok" });
+        renderServerStates();
+        renderControls();
+      }
+      return;
     }
     testConnection(name);
   });
