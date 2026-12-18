@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261214-v25";
+  const PANEL_VERSION = "20261218-v26";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -3179,9 +3179,9 @@
     item.id = ITEM_ID; item.type = "button";
     item.className = anchor ? anchor.className :
       "agy-button inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer flex-grow w-full justify-start font-normal min-w-0 gap-1.5 px-2 rounded-lg py-1.5 bg-transparent text-secondary-foreground hover:bg-sidebar-muted";
-    item.title = "SSH 管理";
+    item.title = "SSH";
     item.setAttribute("aria-haspopup", "dialog");
-    item.innerHTML = ICON + "<span>SSH 管理</span>";
+    item.innerHTML = ICON + "<span>SSH</span>";
     item.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); open(); });
     if (anchor && anchor.parentElement === nav) anchor.insertAdjacentElement("afterend", item);
     else nav.appendChild(item);
