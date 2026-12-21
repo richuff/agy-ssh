@@ -9,6 +9,7 @@
  * 5. 页面重载后自动重注入；优雅退出避免宿主启动死锁
  */
 import http from "node:http";
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PANEL_SCRIPT = path.join(__dirname, "panel.js");
+const I18N_SCRIPT = path.join(__dirname, "i18n.js");
 
 const LOG = (...a) => console.log("[agy-ssh]", ...a);
 
@@ -219,21 +221,40 @@ async function ensureConnection(port) {
 
 let cachedScript = "";
 let cachedVersion = "";
+let cachedI18nVersion = "";
 let lastScriptMtime = 0;
+let lastI18nMtime = -1;
+
+function buildInjectedScript(panelCode, i18nCode, i18nVersion) {
+  if (!i18nCode) return panelCode;
+  return (
+    "(function(){try{window.__agy_ssh_i18n_dispose&&window.__agy_ssh_i18n_dispose();}catch(e){}})();\n" +
+    "var __agySshR = " + panelCode + "\n;\n" +
+    i18nCode + "\n;" +
+    "window.__agy_ssh_i18n_ver = " + JSON.stringify(i18nVersion) + ";\n" +
+    "__agySshR;"
+  );
+}
 
 function loadScriptInfo() {
   try {
     const stat = statSync(PANEL_SCRIPT);
-    if (stat.mtimeMs !== lastScriptMtime || !cachedScript) {
-      cachedScript = readFileSync(PANEL_SCRIPT, "utf8").replace(/<\/script/gi, "<\\/script");
-      lastScriptMtime = stat.mtimeMs;
-      const m = cachedScript.match(/PANEL_VERSION\s*=\s*["']([^"']+)["']/);
+    const hasI18n = existsSync(I18N_SCRIPT);
+    const i18nMtime = hasI18n ? statSync(I18N_SCRIPT).mtimeMs : 0;
+    if (stat.mtimeMs !== lastScriptMtime || i18nMtime !== lastI18nMtime || !cachedScript) {
+      const panelCode = readFileSync(PANEL_SCRIPT, "utf8").replace(/<\/script/gi, "<\\/script");
+      const i18nCode = hasI18n ? readFileSync(I18N_SCRIPT, "utf8").replace(/<\/script/gi, "<\\/script") : "";
+      const m = panelCode.match(/PANEL_VERSION\s*=\s*["']([^"']+)["']/);
       cachedVersion = m ? m[1] : "";
+      cachedI18nVersion = i18nCode ? createHash("sha1").update(i18nCode).digest("hex").slice(0, 12) : "";
+      cachedScript = buildInjectedScript(panelCode, i18nCode, cachedI18nVersion);
+      lastScriptMtime = stat.mtimeMs;
+      lastI18nMtime = i18nMtime;
     }
   } catch (e) {
     if (!cachedScript) cachedScript = readFileSync(PANEL_SCRIPT, "utf8").replace(/<\/script/gi, "<\\/script");
   }
-  return { script: cachedScript, version: cachedVersion };
+  return { script: cachedScript, version: cachedVersion, i18nVersion: cachedI18nVersion };
 }
 
 async function tick() {
@@ -243,13 +264,14 @@ async function tick() {
     if (!port) throw new Error("DevToolsActivePort 未就绪");
     await ensureConnection(port);
 
-    const { script, version } = loadScriptInfo();
+    const { script, version, i18nVersion = "" } = loadScriptInfo();
     const { port: apiPort, token: apiToken } = readApiConfig();
 
     // 1. 发送轻量探测探针 (~70 字节)，检查当前页面是否已注入且版本一致、端口/令牌一致且侧边栏入口依然存在
     if (version) {
       try {
-        const probeExpr = `window.__agy_ssh_ver === "${version}" && window.__AGY_SSH_PORT__ === ${apiPort} && window.__AGY_SSH_TOKEN__ === ${JSON.stringify(apiToken)} && !!document.getElementById("__agy_ssh_item__")`;
+        const i18nProbe = i18nVersion ? ` && window.__agy_ssh_i18n_ver === ${JSON.stringify(i18nVersion)}` : "";
+        const probeExpr = `window.__agy_ssh_ver === "${version}"${i18nProbe} && window.__AGY_SSH_PORT__ === ${apiPort} && window.__AGY_SSH_TOKEN__ === ${JSON.stringify(apiToken)} && !!document.getElementById("__agy_ssh_item__")`;
         const probeRes = await cdp.send("Runtime.evaluate", {
           expression: probeExpr,
           returnByValue: true,
