@@ -522,7 +522,7 @@ function execSSHSpawn(server, command, cred, timeoutMs) {
     const user = (cred && cred.username) || server.user || "";
     const host = server.hostname || server.name;
     const identity = (cred && cred.identityFile) || server.identityFile;
-    if (identity) args.push("-i", identity.replace(/^~\//, homedir() + "/"));
+    if (identity) args.push("-i", identity.replace(/^~[\\/]/, homedir() + path.sep));
     if (server.proxyJump) args.push("-J", String(server.proxyJump));
     if (user) args.push(user + "@" + host);
     else args.push(host);
@@ -1924,6 +1924,42 @@ async function handleHttpRequest(req, res) {
       }
       audit({ action: "credential-save", name: credential.name, server: current.name });
       return json(res, { ok: true, server: updated });
+    }
+
+    /* ---- 本机 SSH 私钥文件发现（仅返回路径名，不读取私钥内容） ---- */
+    if (p === "/api/ssh/keys" && method === "GET") {
+      const sshDir = path.join(homedir(), ".ssh");
+      const keys = [];
+      if (existsSync(sshDir)) {
+        let entries = [];
+        try { entries = readdirSync(sshDir); } catch {}
+        const entrySet = new Set(entries);
+        const skipRe = /\.(?:pub|bak|old|orig|tmp)$/i;
+        const fixedSkip = new Set(["config", "known_hosts", "authorized_keys", "authorized_keys2", "environment"]);
+        const keyLikeRe = /^(?:id_[a-z0-9]+|.*(?:rsa|ed25519|ecdsa|dsa|key|pem).*)$/i;
+        for (const entry of entries) {
+          if (!entry || entry.startsWith(".") || skipRe.test(entry) || fixedSkip.has(entry.toLowerCase())) continue;
+          const full = path.join(sshDir, entry);
+          let st;
+          try { st = lstatSync(full); } catch { continue; }
+          if (!st.isFile() && !st.isSymbolicLink()) continue;
+          if (entrySet.has(entry + ".pub") || keyLikeRe.test(entry)) {
+            keys.push(`~/.ssh/${entry}`);
+          }
+        }
+        keys.sort((a, b) => {
+          const rank = (x) => {
+            if (x.endsWith("/id_ed25519")) return 0;
+            if (x.endsWith("/id_rsa")) return 1;
+            if (x.endsWith("/id_ecdsa")) return 2;
+            if (x.endsWith("/id_dsa")) return 3;
+            return 4;
+          };
+          const diff = rank(a) - rank(b);
+          return diff !== 0 ? diff : a.localeCompare(b);
+        });
+      }
+      return json(res, { ok: true, keys });
     }
 
     /* ---- 凭据 CRUD ---- */

@@ -2,7 +2,7 @@
  * agy-ssh — Antigravity 中的 SSH 终端与远程文件管理器
  */
 (() => {
-  const PANEL_VERSION = "20261218-v27";
+  const PANEL_VERSION = "20261223-v28";
   const ROOT_ID = "__agy_ssh_root__";
   const ITEM_ID = "__agy_ssh_item__";
   const API_PORT = Number(window.__AGY_SSH_PORT__) || 18761;
@@ -746,6 +746,44 @@
   #${ROOT_ID} .as-cred-identity{flex:1 1 110px;min-width:0;overflow-wrap:anywhere}
   #${ROOT_ID} .as-cred-identity strong{display:block}
   #${ROOT_ID} .as-add-cred{margin-top:12px}
+  #${ROOT_ID} .as-auth-modes{
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+    padding:3px;border:1px solid var(--border);border-radius:9px;background:var(--panel-alt);
+  }
+  #${ROOT_ID} .as-auth-modes.as-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #${ROOT_ID} .as-auth-tab{
+    display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    min-height:30px;padding:4px 8px;border:1px solid transparent;border-radius:6.5px;
+    background:transparent;color:var(--muted);font:600 12px/1.2 var(--sans);
+    cursor:pointer;white-space:nowrap;transition:background .14s,color .14s,border-color .14s,box-shadow .14s;
+  }
+  #${ROOT_ID} .as-auth-tab:hover:not([aria-checked="true"]){color:var(--text);background:var(--hover)}
+  #${ROOT_ID} .as-auth-tab[aria-checked="true"]{
+    background:var(--surface);color:var(--accent);border-color:rgba(110,123,242,.35);
+    box-shadow:0 1px 3px rgba(20,24,52,.08);
+  }
+  #${ROOT_ID} .as-auth-tab .as-icon{width:13.5px;height:13.5px}
+  #${ROOT_ID} .as-key-pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+  #${ROOT_ID} .as-key-pill{
+    display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+    border:1px solid var(--border);background:var(--sidebar);color:var(--muted);
+    font:11.5px/1.4 var(--mono);cursor:pointer;transition:background .12s,border-color .12s,color .12s;
+  }
+  #${ROOT_ID} .as-key-pill:hover{background:var(--hover);border-color:var(--border-strong);color:var(--text)}
+  #${ROOT_ID} .as-key-pill[data-active="true"]{
+    background:var(--selected);border-color:var(--accent);color:var(--accent);
+  }
+  #${ROOT_ID} .as-auth-note{
+    display:flex;align-items:flex-start;gap:8px;margin-bottom:12px;padding:9px 11px;
+    border-radius:8px;border:1px solid var(--border);background:var(--panel-alt);
+    color:var(--muted);font-size:12px;line-height:1.45;
+  }
+  #${ROOT_ID} .as-auth-note .as-icon{width:14px;height:14px;color:var(--accent);margin-top:2px;flex:none}
+  #${ROOT_ID} .as-auth-note strong{color:var(--text);font-weight:600}
+  #${ROOT_ID} .as-auth-note code{
+    font:11.5px var(--mono);padding:0 4px;border-radius:4px;
+    background:var(--surface);border:1px solid var(--border);color:var(--text);
+  }
 
   @media (max-width:760px){
     #${ROOT_ID} .as-panel{width:calc(100% - 14px);height:calc(100% - 14px)}
@@ -2500,12 +2538,78 @@
     });
   }
 
+  let cachedLocalKeys = null;
+  async function loadLocalSshKeys() {
+    try {
+      const res = await api("/api/ssh/keys");
+      if (res && res.ok && Array.isArray(res.keys)) {
+        cachedLocalKeys = res.keys;
+        return cachedLocalKeys;
+      }
+    } catch {}
+    return Array.isArray(cachedLocalKeys) ? cachedLocalKeys : [];
+  }
+
+  function renderKeyPills(container, inputEl, keys, onPick) {
+    if (!container) return;
+    if (!keys || !keys.length) {
+      container.hidden = true;
+      container.replaceChildren();
+      return;
+    }
+    container.hidden = false;
+    const currentVal = inputEl.value.trim();
+    container.replaceChildren(...keys.map((keyPath) => {
+      const label = keyPath.replace(/^~[\\/]\.ssh[\\/]/, "");
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "as-key-pill";
+      pill.dataset.keyPath = keyPath;
+      pill.dataset.active = String(currentVal === keyPath);
+      pill.title = "点击使用私钥 " + keyPath;
+      pill.textContent = label;
+      pill.addEventListener("click", () => {
+        inputEl.value = keyPath;
+        container.querySelectorAll(".as-key-pill").forEach((el) => {
+          el.dataset.active = String(el.dataset.keyPath === keyPath);
+        });
+        if (onPick) onPick(keyPath);
+        inputEl.focus();
+      });
+      return pill;
+    }));
+  }
+
+  function wireRadioGroupKeys(buttons, onSelect) {
+    buttons.forEach((btn, idx) => {
+      btn.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const next = buttons[(idx + delta + buttons.length) % buttons.length];
+        onSelect(next);
+        next.focus();
+      });
+    });
+  }
+
   function showServerDialog(server) {
     const sessionUsername = sessionCredentials.get(server?.name)?.username;
     const linkedCredential = credentials.find(({ id }) => id === server?.credentialId);
-    const savedUsers = [...new Set(credentials.filter(({ hasPassword, username }) =>
-      hasPassword && username).map(({ username }) => username))];
+    const savedUsers = [...new Set(credentials.filter(({ username }) => username).map(({ username }) => username))];
+    const keyCredentials = credentials.filter(({ hasPassword, identityFile }) => !hasPassword && !!identityFile);
     let savedCredential = linkedCredential;
+    const initialMode = (() => {
+      if (sessionCredentials.get(server?.name)?.password) return "password";
+      if (linkedCredential?.hasPassword) return "password";
+      if (linkedCredential?.identityFile || server?.identityFile) return "key";
+      return server ? "system" : "password";
+    })();
+    let authMode = initialMode;
+    const initialIdentityFile = (!linkedCredential?.hasPassword && linkedCredential?.identityFile)
+      ? linkedCredential.identityFile
+      : (server?.identityFile || "");
+
     const fields = `
       <div class="as-field-row">
         <label class="as-field">服务器名称
@@ -2524,22 +2628,55 @@
         <div class="as-user-control">${icon("user")}
           <input id="agy-ssh-user" class="no-focus-ring" name="user" role="combobox" aria-autocomplete="list" aria-controls="agy-ssh-users"
             aria-expanded="false" value="${esc(sessionUsername || linkedCredential?.username || server?.user)}"
-            placeholder="${savedUsers.length ? "输入或选择已保存的用户名" : "例如 pi"}" autocomplete="off" spellcheck="false">
+            placeholder="${savedUsers.length ? "输入或选择已保存的用户名" : "例如 root 或 pi"}" autocomplete="off" spellcheck="false">
           <button type="button" class="as-btn as-quiet as-icon-button" data-user-toggle aria-label="选择已保存的用户名"
             aria-controls="agy-ssh-users" aria-expanded="false" tabindex="-1">${icon("down")}</button>
         </div>
         <div id="agy-ssh-users" class="as-user-options" role="listbox" aria-label="已保存的用户名" popover="manual" data-user-options></div>
       </div>
-      <label class="as-field" data-matching-passwords hidden>选择已保存的密码
-        <select class="as-select" data-password-choice></select>
-      </label>
-      <div class="as-field" data-server-password>
-        <label for="agy-ssh-server-password">SSH 密码（可选）</label>
-        <div class="as-password-entry">
-          <input id="agy-ssh-server-password" class="no-focus-ring" name="password" type="password" autocomplete="new-password">
-          <button class="as-btn as-quiet" type="button" data-clear-credential hidden>清除已填凭据</button>
+      <div class="as-field">
+        <span>登录方式</span>
+        <div class="as-auth-modes" role="radiogroup" aria-label="SSH 登录方式" data-auth-modes>
+          <button type="button" class="as-auth-tab" role="radio" data-auth-mode="password" aria-checked="${authMode === "password"}">${icon("user")}密码</button>
+          <button type="button" class="as-auth-tab" role="radio" data-auth-mode="key" aria-checked="${authMode === "key"}">${icon("key")}SSH 密钥</button>
+          <button type="button" class="as-auth-tab" role="radio" data-auth-mode="system" aria-checked="${authMode === "system"}">${icon("terminal")}系统 SSH</button>
         </div>
-        <span class="as-hint" data-password-hint role="status"></span>
+      </div>
+      <div data-auth-pane="password" ${authMode === "password" ? "" : "hidden"}>
+        <label class="as-field" data-matching-passwords hidden>选择已保存的密码
+          <select class="as-select" data-password-choice></select>
+        </label>
+        <div class="as-field" data-server-password>
+          <label for="agy-ssh-server-password">SSH 密码</label>
+          <div class="as-password-entry">
+            <input id="agy-ssh-server-password" class="no-focus-ring" name="password" type="password" autocomplete="new-password">
+            <button class="as-btn as-quiet" type="button" data-clear-credential hidden>清除已填凭据</button>
+          </div>
+          <span class="as-hint" data-password-hint role="status"></span>
+        </div>
+      </div>
+      <div data-auth-pane="key" ${authMode === "key" ? "" : "hidden"}>
+        ${keyCredentials.length ? `<label class="as-field">已保存密钥凭据（可选）
+          <select class="as-select" data-key-choice>
+            <option value="">自定义私钥路径</option>
+            ${keyCredentials.map((c) => `<option value="${esc(c.id)}" ${linkedCredential?.id === c.id ? "selected" : ""}>${esc(c.username || c.name)} · ${esc(c.identityFile)}</option>`).join("")}
+          </select>
+        </label>` : ""}
+        <div class="as-field">
+          <label for="agy-ssh-identity-file">本机私钥文件路径</label>
+          <input id="agy-ssh-identity-file" class="no-focus-ring" name="identityFile" value="${esc(initialIdentityFile)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" spellcheck="false">
+          <div class="as-key-pills" data-local-key-pills hidden></div>
+          <span class="as-hint" data-key-hint>直接填写私钥路径，或点选上方检测到的本机 <code>~/.ssh/</code> 密钥。</span>
+        </div>
+      </div>
+      <div data-auth-pane="system" ${authMode === "system" ? "" : "hidden"}>
+        <div class="as-auth-note">
+          ${icon("terminal")}
+          <div>
+            <strong>跟随系统 SSH 配置</strong><br>
+            使用本机 <code>~/.ssh/config</code>、<code>ssh-agent</code> 与系统 <code>ssh</code> 命令认证，不在此保存密码或私钥路径。${(server?.credentialId || server?.identityFile) ? "<br>保存后将解除当前服务器原有的密码或私钥绑定。" : ""}
+          </div>
+        </div>
       </div>`;
 
     const onRemove = server ? () => {
@@ -2559,20 +2696,41 @@
         throw new Error("服务器名称已存在");
       }
       const username = form.get("user").trim();
-      const password = form.get("password");
-      if (password && !username) throw new Error("密码登录需要 SSH 用户名");
-      const credentialId = password ? "" : savedCredential?.id || "";
-      if (!password && !credentialId && !matchingPasswords.hidden) {
-        throw new Error("请选择该用户保存的密码，或输入密码");
+      let password = "";
+      let credentialId = "";
+      let identityFile = "";
+
+      if (authMode === "password") {
+        password = form.get("password");
+        if (password && !username) throw new Error("密码登录需要 SSH 用户名");
+        credentialId = password ? "" : (savedCredential?.hasPassword ? savedCredential.id : "");
+        if (!password && !credentialId && !matchingPasswords.hidden) {
+          throw new Error("请选择该用户保存的密码，或输入密码");
+        }
+        if (!password && !credentialId) {
+          throw new Error("请输入 SSH 密码，或切换为「SSH 密钥 / 系统 SSH」");
+        }
+      } else if (authMode === "key") {
+        if (!username) throw new Error("SSH 密钥登录需要填写 SSH 用户名");
+        const chosenKeyCredId = keyChoice ? keyChoice.value : "";
+        if (chosenKeyCredId) {
+          const kc = keyCredentials.find(({ id }) => id === chosenKeyCredId);
+          credentialId = kc ? kc.id : "";
+          identityFile = kc?.identityFile || form.get("identityFile").trim();
+        } else {
+          identityFile = form.get("identityFile").trim();
+          if (!identityFile) throw new Error("请填写或选择本机私钥文件路径（例如 ~/.ssh/id_ed25519）");
+        }
       }
+
       const body = {
         oldName: server?.name,
         name,
         hostname: form.get("hostname").trim() || name,
         port: Number(form.get("port")) || 22,
         group: form.get("group").trim() || "默认",
-        user: password ? server?.user || "" : username,
-        identityFile: server?.identityFile || "",
+        user: password ? (server?.user || "") : username,
+        identityFile,
         credentialId,
       };
       if (isGitHubServer(body)) throw new Error("GitHub 的 SSH 地址已从服务器列表过滤");
@@ -2591,25 +2749,67 @@
         });
       }
       await loadServers(name);
-      if (!server || password || credentialId !== (server.credentialId || "")) void testConnection(name);
+      if (!server || password || credentialId !== (server.credentialId || "") || identityFile !== (server.identityFile || "")) {
+        void testConnection(name);
+      }
     }, { onRemove, confirmLabel: server ? "保存" : "添加并连接" });
+
     const user = dlgBody.querySelector('[name="user"]');
     const password = dlgBody.querySelector('[name="password"]');
+    const identityInput = dlgBody.querySelector('[name="identityFile"]');
+    const keyChoice = dlgBody.querySelector("[data-key-choice]");
+    const keyPills = dlgBody.querySelector("[data-local-key-pills]");
     const choice = dlgBody.querySelector("[data-password-choice]");
     const matchingPasswords = dlgBody.querySelector("[data-matching-passwords]");
     const hint = dlgBody.querySelector("[data-password-hint]");
     const clearCredential = dlgBody.querySelector("[data-clear-credential]");
+    const authButtons = [...dlgBody.querySelectorAll("[data-auth-mode]")];
+    const authPanes = [...dlgBody.querySelectorAll("[data-auth-pane]")];
+
     const updatePassword = () => {
-      password.placeholder = savedCredential?.hasPassword ? "••••••••" : "";
-      clearCredential.hidden = !savedCredential;
-      user.required = !!password.value;
-      hint.textContent = savedCredential?.hasPassword ? "已填入该用户保存的密码。" :
-        savedCredential ? "沿用这台服务器保存的 SSH 密钥。" :
-          "留空使用系统 SSH。新密码在连接成功后可选择保存。";
+      const hasSavedPw = !!savedCredential?.hasPassword;
+      password.placeholder = hasSavedPw ? "••••••••" : "输入 SSH 密码";
+      clearCredential.hidden = !hasSavedPw;
+      user.required = authMode === "key" || (authMode === "password" && !!password.value);
+      hint.textContent = hasSavedPw
+        ? "已填入该用户保存的密码；直接输入可替换为新密码。"
+        : "新密码在连接成功后可选择加密保存；如需密钥登录请切换到「SSH 密钥」。";
     };
+
+    const syncModeUi = () => {
+      for (const btn of authButtons) {
+        btn.setAttribute("aria-checked", String(btn.dataset.authMode === authMode));
+      }
+      for (const pane of authPanes) {
+        pane.hidden = pane.dataset.authPane !== authMode;
+      }
+      updatePassword();
+    };
+
+    const selectAuthMode = (btn) => {
+      authMode = btn.dataset.authMode;
+      if (authMode === "password" && !savedCredential?.hasPassword) {
+        const matches = credentials.filter(({ username, hasPassword }) => hasPassword && username === user.value.trim());
+        if (matches.length === 1) savedCredential = matches[0];
+        matchingPasswords.hidden = matches.length < 2;
+        choice.replaceChildren(new Option("请选择", ""), ...matches.map(({ id }, index) =>
+          new Option("已保存的密码 " + (index + 1), id)));
+      }
+      syncModeUi();
+    };
+
+    for (const btn of authButtons) {
+      btn.addEventListener("click", () => {
+        selectAuthMode(btn);
+        if (authMode === "password" && !savedCredential?.hasPassword) password.focus();
+        if (authMode === "key") identityInput.focus();
+      });
+    }
+    wireRadioGroupKeys(authButtons, selectAuthMode);
+
     user.addEventListener("input", () => {
       const matches = credentials.filter(({ username, hasPassword }) => hasPassword && username === user.value.trim());
-      savedCredential = matches.length === 1 ? matches[0] : null;
+      savedCredential = matches.length === 1 ? matches[0] : (linkedCredential?.hasPassword && linkedCredential.username === user.value.trim() ? linkedCredential : null);
       matchingPasswords.hidden = matches.length < 2;
       choice.replaceChildren(new Option("请选择", ""), ...matches.map(({ id }, index) =>
         new Option("已保存的密码 " + (index + 1), id)));
@@ -2633,36 +2833,118 @@
       updatePassword();
       password.focus();
     });
-    updatePassword();
+    if (keyChoice) {
+      keyChoice.addEventListener("change", () => {
+        const kc = keyCredentials.find(({ id }) => id === keyChoice.value);
+        if (kc) {
+          identityInput.value = kc.identityFile;
+          if (!user.value.trim() && kc.username) user.value = kc.username;
+          keyPills.querySelectorAll(".as-key-pill").forEach((el) => {
+            el.dataset.active = String(el.dataset.keyPath === kc.identityFile);
+          });
+        }
+      });
+    }
+    identityInput.addEventListener("input", () => {
+      if (keyChoice) keyChoice.value = "";
+      const val = identityInput.value.trim();
+      keyPills.querySelectorAll(".as-key-pill").forEach((el) => {
+        el.dataset.active = String(el.dataset.keyPath === val);
+      });
+    });
+
+    const dialogRun = previewDialogGeneration;
+    if (Array.isArray(cachedLocalKeys) && cachedLocalKeys.length) {
+      renderKeyPills(keyPills, identityInput, cachedLocalKeys, () => {
+        if (keyChoice) keyChoice.value = "";
+      });
+    }
+    void loadLocalSshKeys().then((keys) => {
+      if (!dlg.open || dialogRun !== previewDialogGeneration) return;
+      renderKeyPills(keyPills, identityInput, keys, () => {
+        if (keyChoice) keyChoice.value = "";
+      });
+    });
+
+    syncModeUi();
     setupUserPicker(user, savedUsers);
   }
 
   function showCredentialDialog(credential) {
-    const legacyKey = credential && !credential.hasPassword;
+    let credType = credential ? (credential.hasPassword ? "password" : "key") : "password";
     const fields = `
+      <div class="as-field">
+        <span>凭据类型</span>
+        <div class="as-auth-modes as-two" role="radiogroup" aria-label="凭据类型">
+          <button type="button" class="as-auth-tab" role="radio" data-cred-type="password" aria-checked="${credType === "password"}">${icon("user")}密码</button>
+          <button type="button" class="as-auth-tab" role="radio" data-cred-type="key" aria-checked="${credType === "key"}">${icon("key")}SSH 密钥</button>
+        </div>
+      </div>
       <label class="as-field">SSH 用户名
-        <input class="no-focus-ring" name="username" value="${esc(credential?.username)}" placeholder="例如 pi" ${legacyKey ? "" : "required"}>
+        <input class="no-focus-ring" name="username" value="${esc(credential?.username)}" placeholder="例如 root 或 pi" required>
       </label>
-      ${legacyKey ? `<label class="as-field">本机私钥文件路径
-        <input class="no-focus-ring" name="identityFile" value="${esc(credential.identityFile)}" placeholder="~/.ssh/id_ed25519">
-      </label>` : `<label class="as-field">SSH 密码
-        <input class="no-focus-ring" name="password" type="password" autocomplete="new-password" ${credential?.hasPassword ? "" : "required"}>
+      <label class="as-field" data-cred-pane="password" ${credType === "password" ? "" : "hidden"}>SSH 密码
+        <input class="no-focus-ring" name="password" type="password" autocomplete="new-password">
         ${credential?.hasPassword ? '<span class="as-hint">留空时保留当前密码。</span>' : ""}
-      </label>`}`;
+      </label>
+      <div class="as-field" data-cred-pane="key" ${credType === "key" ? "" : "hidden"}>
+        <label for="agy-ssh-cred-key">本机私钥文件路径</label>
+        <input id="agy-ssh-cred-key" class="no-focus-ring" name="identityFile" value="${esc(credential?.identityFile)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" spellcheck="false">
+        <div class="as-key-pills" data-cred-key-pills hidden></div>
+      </div>`;
 
     openDialog(credential ? "编辑凭据" : "添加凭据", fields, async (form) => {
       const username = form.get("username").trim();
-      if (!username && !legacyKey) throw new Error("请填写 SSH 用户名");
-      const password = form.get("password");
+      if (!username) throw new Error("请填写 SSH 用户名");
+      const password = credType === "password" ? form.get("password") : "";
+      const identityFile = credType === "key" ? (form.get("identityFile")?.trim() || "") : "";
+      if (credType === "password" && !credential?.hasPassword && !password) {
+        throw new Error("请填写 SSH 密码");
+      }
+      if (credType === "key" && !identityFile) {
+        throw new Error("请填写或选择本机私钥文件路径");
+      }
       const body = {
         id: credential?.id,
         name: username || credential?.name,
         username,
-        identityFile: form.get("identityFile")?.trim() ?? credential?.identityFile ?? "",
+        identityFile,
       };
-      if (password) body.password = password;
+      if (credType === "password") {
+        if (password) body.password = password;
+      } else {
+        body.password = "";
+      }
       await request("/api/credentials", { method: "POST", body });
       await refreshCredentials(body.id);
+    });
+
+    const typeButtons = [...dlgBody.querySelectorAll("[data-cred-type]")];
+    const typePanes = [...dlgBody.querySelectorAll("[data-cred-pane]")];
+    const keyInput = dlgBody.querySelector('[name="identityFile"]');
+    const keyPills = dlgBody.querySelector("[data-cred-key-pills]");
+    const selectCredType = (btn) => {
+      credType = btn.dataset.credType;
+      for (const b of typeButtons) b.setAttribute("aria-checked", String(b.dataset.credType === credType));
+      for (const p of typePanes) p.hidden = p.dataset.credPane !== credType;
+    };
+    for (const btn of typeButtons) {
+      btn.addEventListener("click", () => selectCredType(btn));
+    }
+    wireRadioGroupKeys(typeButtons, selectCredType);
+    keyInput.addEventListener("input", () => {
+      const val = keyInput.value.trim();
+      keyPills.querySelectorAll(".as-key-pill").forEach((el) => {
+        el.dataset.active = String(el.dataset.keyPath === val);
+      });
+    });
+    const dialogRun = previewDialogGeneration;
+    if (Array.isArray(cachedLocalKeys) && cachedLocalKeys.length) {
+      renderKeyPills(keyPills, keyInput, cachedLocalKeys);
+    }
+    void loadLocalSshKeys().then((keys) => {
+      if (!dlg.open || dialogRun !== previewDialogGeneration) return;
+      renderKeyPills(keyPills, keyInput, keys);
     });
   }
 
@@ -2671,7 +2953,7 @@
       <div class="as-cred-row">
         <div class="as-cred-identity">
           <strong>${esc(credential.username || credential.name)}</strong>
-          <span class="as-hint">${credential.hasPassword ? "已保存密码" : "SSH 密钥"}</span>
+          <span class="as-hint">${credential.hasPassword ? "已保存密码" : (credential.identityFile ? `SSH 密钥 · ${esc(credential.identityFile)}` : "SSH 密钥")}</span>
         </div>
         <button class="as-btn as-xs" type="button" data-edit-cred="${esc(credential.id)}">编辑</button>
         <button class="as-btn as-xs as-danger as-quiet" type="button" data-delete-cred="${esc(credential.id)}">删除</button>
